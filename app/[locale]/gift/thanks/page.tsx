@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import prisma from '@/lib/prisma';
-import { GIFT_ORDER_PREFIX } from '@/lib/giftCertificateRules';
+import { GIFT_ORDER_PREFIX, formatGiftDate } from '@/lib/giftCertificateRules';
 import { Link } from '@/i18n/navigation';
 import { getTranslatedContent } from '@/lib/translate';
 import { giftContent } from '../_content/uk';
@@ -64,7 +64,9 @@ export default async function GiftThanksPage({
             <p className="text-4xl">🎁</p>
             <h1 className="mt-2 text-2xl font-bold text-[#1C3A2E]">{t.thanksTitle}</h1>
             <p className="mt-3 text-gray-600">
-              {cert.delivery === 'TO_RECIPIENT' && cert.recipientEmail
+              {cert.delivery === 'TO_RECIPIENT' && cert.recipientEmail && cert.deliverAt && !cert.recipientSentAt
+                ? t.thanksScheduled.replace('{recipient}', cert.recipientEmail).replace('{date}', formatGiftDate(cert.deliverAt)).replace('{email}', cert.buyerEmail)
+                : cert.delivery === 'TO_RECIPIENT' && cert.recipientEmail
                 ? t.thanksSentRecipient.replace('{recipient}', cert.recipientEmail).replace('{email}', cert.buyerEmail)
                 : t.thanksSentBuyer.replace('{email}', cert.buyerEmail)}
             </p>

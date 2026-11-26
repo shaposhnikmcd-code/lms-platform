@@ -298,6 +298,8 @@
     "videoUnavailable": "Wideo niedostępne"
   },
   "GiftStrip": {
+    "homeTitle": "Bon podarunkowy",
+    "homeText": "Podaruj bliskiej osobie kurs, pakiet kursów lub konsultacje z psychologiem Instytutu.",
     "coursesTitle": "Bon podarunkowy",
     "coursesText": "Podaruj bliskiej osobie kurs lub pakiet kursów — bon przyjdzie na e-mail od razu po opłaceniu.",
     "consultationsTitle": "Bon podarunkowy na konsultacje",

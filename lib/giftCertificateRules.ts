@@ -17,6 +17,28 @@ export const GIFT_CONSULTATIONS_DEFAULT_PRICE = 2700;
 export const GIFT_CONSULTATIONS_COUNT = 3;
 export const GIFT_CONSULTATIONS_TITLE = 'Сертифікат на 3 консультації з психологом';
 
+/// За скільки днів до кінця строку дії нагадуємо про неактивований сертифікат.
+export const GIFT_EXPIRY_REMINDER_DAYS = 14;
+
+/// Перемикач смужки про сертифікати на головній (AppSetting, 1/0; типово увімкнено).
+export const GIFT_HOME_STRIP_SETTING_KEY = 'giftHomeStrip';
+
+/// На скільки днів наперед можна відкласти вручення отримувачу. Строк дії рахується від
+/// дня оплати, тому вручення не може зʼїсти його: після листа отримувачу має лишитись
+/// щонайменше стільки, скільки триває вікно нагадування.
+export const GIFT_DELIVER_MAX_DAYS = 60;
+export function giftMaxDeliverDays(validMonths: number): number {
+  return Math.max(1, Math.min(GIFT_DELIVER_MAX_DAYS, validMonths * 30 - GIFT_EXPIRY_REMINDER_DAYS));
+}
+
+/// Сьогоднішня дата в Києві як `YYYY-MM-DD` (+ зсув у днях) — межі поля «день вручення».
+export function kyivDateOffset(days = 0, now: Date = new Date()): string {
+  const today = now.toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
+  const d = new Date(`${today}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 export const GIFT_MAX_COURSES = 10;
 export const GIFT_NAME_MAX = 120;
 export const GIFT_MESSAGE_MAX = 400;

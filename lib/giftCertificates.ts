@@ -34,6 +34,8 @@ import {
   GIFT_CONSULTATIONS_TITLE,
   GIFT_CONSULTATIONS_COUNT,
   GIFT_MAX_COURSES,
+  GIFT_EXPIRY_REMINDER_DAYS,
+  GIFT_HOME_STRIP_SETTING_KEY,
   GIFT_CODE_ALPHABET,
   addMonths,
   formatGiftDate,
@@ -64,6 +66,18 @@ export function getGiftValidityMonths(): Promise<number> {
 
 export function getGiftConsultationsPrice(): Promise<number> {
   return readSetting(GIFT_CONSULTATIONS_PRICE_SETTING_KEY, GIFT_CONSULTATIONS_DEFAULT_PRICE, 1, 1000000);
+}
+
+/// Чи показувати смужку про сертифікати на головній (вмикає/вимикає адмін).
+export async function getGiftHomeStrip(): Promise<boolean> {
+  return (await readSetting(GIFT_HOME_STRIP_SETTING_KEY, 1, 0, 1)) === 1;
+}
+
+/// Кому повідомляти про куплений сертифікат на консультації: env `GIFT_NOTIFY_EMAILS`
+/// (через кому), а без нього — скринька підтримки, на яку сертифікат і просить писати.
+function staffNotifyEmails(): string[] {
+  const raw = (process.env.GIFT_NOTIFY_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return raw.length ? [...new Set(raw)] : [SUPPORT_EMAIL];
 }
 
 /// Адреса сайту для посилань у листах і QR. На pre це pre-домен (NEXTAUTH_URL).
@@ -218,6 +232,8 @@ export interface CreateGiftInput extends GiftSelection {
   recipientName?: string | null;
   recipientEmail?: string | null;
   message?: string | null;
+  /// День, коли лист має піти отримувачу (лише `TO_RECIPIENT`); null — одразу після оплати.
+  deliverAt?: Date | null;
   locale?: string;
   /// ADMIN/MANAGER — символічна ціна 1 ₴ для перевірки флоу (як у курсів і Конектора).
   isAdminTest?: boolean;
@@ -270,6 +286,7 @@ export async function createGiftCertificate(input: CreateGiftInput): Promise<Cre
           recipientName: input.recipientName || null,
           recipientEmail: input.recipientEmail ? input.recipientEmail.trim().toLowerCase() : null,
           message: input.message || null,
+          deliverAt: input.delivery === 'TO_RECIPIENT' ? input.deliverAt ?? null : null,
           validMonths,
           locale: input.locale && ['uk', 'en', 'pl'].includes(input.locale) ? input.locale : 'uk',
         },
@@ -438,7 +455,10 @@ function howToUseHtml(cert: GiftCertificate): string {
 }
 
 /// Шле листи з PDF: покупцеві — завжди (підтвердження + сертифікат); отримувачу — якщо
-/// обрано «надіслати одразу». `only` — повторна відправка з адмінки одному з них.
+/// обрано «надіслати отримувачу». Коли покупець обрав день вручення (`deliverAt` у
+/// майбутньому), перший виклик отримувачу НЕ шле — це зробить cron (`deliverDueGifts`)
+/// того дня; покупцеві в листі пишемо дату. `only` — відправка одному з них: повторна з
+/// адмінки або відкладена cron-ом (вона шле завжди, дату не перевіряє).
 /// Не кидає: результат пишеться в `emailSentAt` / `emailError` і в журнал подій.
 export async function sendGiftEmails(
   cert: GiftCertificate,
@@ -452,6 +472,7 @@ export async function sendGiftEmails(
     const sentTo: string[] = [];
 
     const toRecipient = cert.delivery === 'TO_RECIPIENT' && !!cert.recipientEmail;
+    const deferred = toRecipient && !opts.only && !!cert.deliverAt && !cert.recipientSentAt && cert.deliverAt.getTime() > Date.now();
 
     if (opts.only !== 'recipient') {
       const body = `
@@ -459,7 +480,9 @@ export async function sendGiftEmails(
         <p>Дякуємо за покупку. Ваш подарунковий сертифікат готовий — він у вкладенні до цього листа (PDF).</p>
         ${contentsHtml(cert)}
         ${valid}
-        ${toRecipient
+        ${deferred
+          ? `<p>Ми надішлемо сертифікат отримувачу на <strong>${esc(cert.recipientEmail!)}</strong> вранці <strong>${esc(formatGiftDate(cert.deliverAt))}</strong>. До того дня отримувач нічого не отримає.</p>`
+          : toRecipient
           ? `<p>Ми вже надіслали сертифікат отримувачу на <strong>${esc(cert.recipientEmail!)}</strong>.</p>`
           : `<p>Передайте сертифікат тому, кому він призначений: роздрукуйте PDF або перешліть файл.</p>`}
         ${howToUseHtml(cert)}`;
@@ -473,7 +496,7 @@ export async function sendGiftEmails(
       if (r.ok) sentTo.push('buyer'); else errors.push(`buyer: ${r.error ?? 'unknown'}`);
     }
 
-    if (toRecipient && opts.only !== 'buyer') {
+    if (toRecipient && opts.only !== 'buyer' && !deferred) {
       const body = `
         <p>Доброго дня${cert.recipientName ? `, ${esc(cert.recipientName)}` : ''}!</p>
         <p><strong>${esc(cert.buyerName)}</strong> дарує вам подарунковий сертифікат Українського інституту Душеопіки та Психотерапії.</p>
@@ -495,9 +518,17 @@ export async function sendGiftEmails(
     const error = errors.length ? errors.join('; ').slice(0, 500) : null;
     await prisma.giftCertificate.update({
       where: { id: cert.id },
-      data: { ...(sentTo.length ? { emailSentAt: new Date() } : {}), emailError: error },
+      data: {
+        ...(sentTo.length ? { emailSentAt: new Date() } : {}),
+        ...(sentTo.includes('recipient') ? { recipientSentAt: new Date() } : {}),
+        emailError: error,
+      },
     });
-    await logGiftEvent(cert.id, error ? 'email_failed' : 'email_sent', opts.actor ?? null, { sentTo, error });
+    await logGiftEvent(cert.id, error ? 'email_failed' : 'email_sent', opts.actor ?? null, {
+      sentTo,
+      error,
+      ...(deferred ? { recipientScheduledFor: cert.deliverAt!.toISOString() } : {}),
+    });
     return error ? { ok: false, error } : { ok: true };
   } catch (e) {
     const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
@@ -506,6 +537,139 @@ export async function sendGiftEmails(
     await logGiftEvent(cert.id, 'email_failed', opts.actor ?? null, { error: msg });
     return { ok: false, error: msg };
   }
+}
+
+/// Усе, що має статись одразу після підтвердженої оплати: листи з PDF і — для сертифіката
+/// на консультації — повідомлення підтримці (ним користуються вручну, тож про купівлю
+/// має знати людина). Викликають callback WayForPay і «позначити оплаченим» в адмінці.
+export async function onGiftPaid(cert: GiftCertificate, actor: string | null = null): Promise<{ ok: boolean; error?: string }> {
+  const mail = await sendGiftEmails(cert, { actor });
+  if (cert.kind === 'CONSULTATIONS') await notifyStaffConsultationsGift(cert);
+  return mail;
+}
+
+/// Лист підтримці «куплено сертифікат на консультації». Не кидає.
+async function notifyStaffConsultationsGift(cert: GiftCertificate): Promise<void> {
+  try {
+    const link = `${giftBaseUrl()}/dashboard/admin/gift-certificates?q=${encodeURIComponent(cert.code)}`;
+    const row = (k: string, v: string) => `<tr><td style="padding:3px 14px 3px 0;color:#78716c;white-space:nowrap">${esc(k)}</td><td style="padding:3px 0">${v}</td></tr>`;
+    const body = `
+      <p>На сайті купили подарунковий сертифікат на 3 консультації з психологом. Отримувач напише на цю скриньку, щоб записатись.</p>
+      <table style="border-collapse:collapse;font-size:14px;margin:10px 0 4px">
+        ${row('Номер', `<strong>${esc(cert.code)}</strong>`)}
+        ${row('Покупець', `${esc(cert.buyerName)} · ${esc(cert.buyerEmail)}${cert.buyerPhone ? ` · ${esc(cert.buyerPhone)}` : ''}`)}
+        ${row('Отримувач', cert.recipientName || cert.recipientEmail ? `${esc(cert.recipientName ?? '')}${cert.recipientEmail ? ` · ${esc(cert.recipientEmail)}` : ''}` : 'вручає покупець')}
+        ${cert.deliverAt && !cert.recipientSentAt ? row('Лист отримувачу', `піде ${esc(formatGiftDate(cert.deliverAt))}`) : ''}
+        ${row('Сплачено', `${cert.amount.toLocaleString('uk-UA')} ₴`)}
+        ${row('Дійсний до', esc(formatGiftDate(cert.expiresAt)))}
+      </table>
+      ${button(link, 'Відкрити в адмінці')}
+      <p style="color:#78716c;font-size:13px">Використані консультації відмічаються в картці сертифіката.</p>`;
+    const sent: string[] = [];
+    for (const to of staffNotifyEmails()) {
+      const r = await sendEmail({ to, subject: `Куплено сертифікат на консультації — ${cert.buyerName}`, html: emailShell('Сертифікат на консультації', body), replyTo: cert.buyerEmail });
+      if (r.ok) sent.push(to);
+    }
+    await logGiftEvent(cert.id, 'staff_notified', null, { sent });
+  } catch (e) {
+    console.error('[gift] staff notify failed:', cert.code, e);
+  }
+}
+
+/// Лист покупцеві «ваш подарунок активовано». Пошту, на яку відкрито доступ, не розкриваємо.
+/// Не шлемо, якщо покупець активував сертифікат сам (та сама пошта). Не кидає.
+async function notifyBuyerRedeemed(cert: GiftCertificate): Promise<void> {
+  try {
+    if (!cert.redeemedEmail || cert.redeemedEmail.toLowerCase() === cert.buyerEmail.toLowerCase()) return;
+    const body = `
+      <p>Доброго дня${cert.buyerName ? `, ${esc(cert.buyerName)}` : ''}!</p>
+      <p>Ваш подарунок дійшов: сертифікат активовано ${esc(formatGiftDate(cert.redeemedAt))}${cert.recipientName ? `, і ${esc(cert.recipientName)} вже має доступ до навчання` : ''}.</p>
+      ${contentsHtml(cert)}
+      <p>Дякуємо, що даруєте навчання.</p>`;
+    const r = await sendEmail({ to: cert.buyerEmail, subject: 'Ваш подарунок активовано', html: emailShell('Подарунок активовано', body), replyTo: SUPPORT_EMAIL });
+    await logGiftEvent(cert.id, 'buyer_notified', null, { ok: r.ok, error: r.error ?? null });
+  } catch (e) {
+    console.error('[gift] buyer notify failed:', cert.code, e);
+  }
+}
+
+/// Cron: сертифікати, чий день вручення настав, а лист отримувачу ще не пішов.
+/// Невдала відправка лишає `recipientSentAt` порожнім — наступний прохід повторить.
+export async function deliverDueGifts(maxBatch = 50): Promise<{ due: number; sent: number }> {
+  const due = await prisma.giftCertificate.findMany({
+    where: {
+      status: 'ACTIVE',
+      paymentStatus: 'PAID',
+      delivery: 'TO_RECIPIENT',
+      recipientEmail: { not: null },
+      recipientSentAt: null,
+      deliverAt: { lte: new Date() },
+    },
+    orderBy: { deliverAt: 'asc' },
+    take: maxBatch,
+  });
+  let sent = 0;
+  for (const cert of due) {
+    try {
+      if ((await sendGiftEmails(cert, { only: 'recipient' })).ok) sent += 1;
+    } catch (e) {
+      console.error('[gift] scheduled delivery failed:', cert.code, e);
+    }
+  }
+  return { due: due.length, sent };
+}
+
+/// Cron: за `GIFT_EXPIRY_REMINDER_DAYS` днів до кінця строку нагадуємо про невикористаний
+/// сертифікат — покупцеві завжди, отримувачу — якщо лист із сертифікатом йому вже пішов.
+/// Одне нагадування на сертифікат (атомарний claim); продовження строку його скидає.
+export async function sendGiftExpiryReminders(maxBatch = 50): Promise<{ due: number; sent: number }> {
+  const now = new Date();
+  const until = new Date(now.getTime() + GIFT_EXPIRY_REMINDER_DAYS * 24 * 60 * 60 * 1000);
+  const due = await prisma.giftCertificate.findMany({
+    where: { status: 'ACTIVE', paymentStatus: 'PAID', expiryReminderSentAt: null, expiresAt: { gt: now, lte: until } },
+    orderBy: { expiresAt: 'asc' },
+    take: maxBatch,
+  });
+  let sent = 0;
+  for (const cert of due) {
+    try {
+      const claim = await prisma.giftCertificate.updateMany({ where: { id: cert.id, expiryReminderSentAt: null }, data: { expiryReminderSentAt: now } });
+      if (claim.count === 0) continue;
+
+      const targets = new Set<string>([cert.buyerEmail.toLowerCase()]);
+      if (cert.delivery === 'TO_RECIPIENT' && cert.recipientEmail && cert.recipientSentAt) targets.add(cert.recipientEmail.toLowerCase());
+      const left = GIFT_CONSULTATIONS_COUNT - cert.consultationsUsed;
+      const body = `
+        <p>Доброго дня!</p>
+        <p>Нагадуємо: подарунковий сертифікат дійсний до <strong>${esc(formatGiftDate(cert.expiresAt))}</strong>${cert.kind === 'CONSULTATIONS' ? ` — невикористаних консультацій: ${left}` : ', і його ще не активовано'}.</p>
+        ${contentsHtml(cert)}
+        ${howToUseHtml(cert)}
+        <p style="color:#78716c;font-size:13px">Якщо сертифікат призначений іншій людині — перешліть їй цей лист. Сертифікат також у вкладенні (PDF).</p>`;
+      const pdf = await buildGiftPdf(cert);
+      const ok: string[] = [];
+      for (const to of targets) {
+        const r = await sendEmail({
+          to,
+          subject: `Подарунковий сертифікат UIMP діє до ${formatGiftDate(cert.expiresAt)}`,
+          html: emailShell('Строк дії сертифіката спливає', body),
+          attachments: [{ filename: giftPdfFilename(cert), content: pdf, contentType: 'application/pdf' }],
+          replyTo: SUPPORT_EMAIL,
+        });
+        if (r.ok) ok.push(to);
+      }
+      if (ok.length === 0) {
+        // Жоден лист не пішов — знімаємо позначку, завтра спробуємо ще раз.
+        await prisma.giftCertificate.update({ where: { id: cert.id }, data: { expiryReminderSentAt: null } });
+        continue;
+      }
+      await logGiftEvent(cert.id, 'expiry_reminder', null, { sent: ok.length, expiresAt: cert.expiresAt?.toISOString() });
+      sent += 1;
+    } catch (e) {
+      console.error('[gift] expiry reminder failed:', cert.code, e);
+      await prisma.giftCertificate.update({ where: { id: cert.id }, data: { expiryReminderSentAt: null } }).catch(() => {});
+    }
+  }
+  return { due: due.length, sent };
 }
 
 // ───────────────────────────── активація ─────────────────────────────
@@ -643,6 +807,7 @@ export async function redeemGiftCertificate(args: {
   }
 
   const fresh = await prisma.giftCertificate.findUniqueOrThrow({ where: { id: cert.id } });
+  await notifyBuyerRedeemed(fresh);
   return { ok: true, certificate: fresh, slugs, alreadyOwned: owned, provisionOk: provision.ok };
 }
 

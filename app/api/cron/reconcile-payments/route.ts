@@ -19,7 +19,7 @@
 /// Запускається раз на добу о 04:45 (`45 4 * * *` у vercel.json — Hobby-план дозволяє
 /// лише добові cron-и). Авторизація: `Authorization: Bearer ${CRON_SECRET}`.
 
-import { retryGiftProvisioning } from '@/lib/giftCertificates';
+import { retryGiftProvisioning, deliverDueGifts, sendGiftExpiryReminders } from '@/lib/giftCertificates';
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { verifyBearer } from '@/lib/authTiming';
@@ -225,6 +225,21 @@ async function run(req: NextRequest) {
     if (gift.tried > 0) console.log(`[recon] gift provisioning: tried=${gift.tried} fixed=${gift.fixed}`);
   } catch (e) {
     console.error('❌ [recon] gift provisioning failed:', e);
+  }
+
+  // КРОК 2в — сертифікати з відкладеним врученням, чий день настав (лист отримувачу), і
+  // нагадування про строк дії, що спливає. Обидва ідемпотентні й не валять решту кроків.
+  try {
+    const delivered = await deliverDueGifts(MAX_BATCH);
+    if (delivered.due > 0) console.log(`[recon] gift scheduled delivery: due=${delivered.due} sent=${delivered.sent}`);
+  } catch (e) {
+    console.error('❌ [recon] gift scheduled delivery failed:', e);
+  }
+  try {
+    const reminded = await sendGiftExpiryReminders(MAX_BATCH);
+    if (reminded.due > 0) console.log(`[recon] gift expiry reminders: due=${reminded.due} sent=${reminded.sent}`);
+  } catch (e) {
+    console.error('❌ [recon] gift expiry reminders failed:', e);
   }
 
   // ─────────────────────────────────────────────────────────────────────────

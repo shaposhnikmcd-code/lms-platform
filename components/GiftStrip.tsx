@@ -2,12 +2,13 @@ import { getTranslations } from 'next-intl/server';
 import { Link } from '@/i18n/navigation';
 
 /// Вхід на сторінку подарункових сертифікатів (/gift) — смужка під шапкою сторінок
-/// «Курси» та «Консультації». `variant` обирає текст і те, що буде обрано на /gift.
-export default async function GiftStrip({ variant }: { variant: 'courses' | 'consultations' }) {
+/// «Курси» та «Консультації» і (поки увімкнено в адмінці сертифікатів) на головній.
+/// `variant` обирає текст і те, що буде обрано на /gift.
+export default async function GiftStrip({ variant }: { variant: 'courses' | 'consultations' | 'home' }) {
   const t = await getTranslations('GiftStrip');
   const href = variant === 'consultations' ? '/gift?kind=consultations' : '/gift';
   return (
-    <div className="px-4 sm:px-8 md:px-12 pt-6" data-gift-strip>
+    <div className={`px-4 sm:px-8 md:px-12 ${variant === 'home' ? 'py-8' : 'pt-6'}`} data-gift-strip>
       <Link
         href={href}
         prefetch={false}

@@ -1,5 +1,5 @@
 import { GIFT_ORDER_PREFIX } from '@/lib/giftCertificateRules';
-import { markGiftPaid, markGiftPaymentFailed, sendGiftEmails } from '@/lib/giftCertificates';
+import { markGiftPaid, markGiftPaymentFailed, onGiftPaid } from '@/lib/giftCertificates';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import type { YearlyProgramSubscriptionStatus } from '@prisma/client';
@@ -294,7 +294,7 @@ export async function POST(req: NextRequest) {
               actions.push('gift:paid');
               // AWAIT, як і в нотифікації Конектора: serverless-інстанс може завершитись
               // одразу після відповіді WFP, і лист із сертифікатом не піде. Не кидає.
-              const mail = await sendGiftEmails(paid.certificate);
+              const mail = await onGiftPaid(paid.certificate);
               actions.push(mail.ok ? 'gift:emails_sent' : 'gift:emails_failed');
             }
           }

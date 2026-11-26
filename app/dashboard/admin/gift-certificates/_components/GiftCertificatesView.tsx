@@ -52,6 +52,9 @@ interface Gift {
   expiresAt: string | null;
   emailSentAt: string | null;
   emailError: string | null;
+  deliverAt: string | null;
+  recipientSentAt: string | null;
+  expiryReminderSentAt: string | null;
   redeemedAt: string | null;
   redeemedEmail: string | null;
   redeemedFreeTitles: string[];
@@ -65,7 +68,7 @@ interface Gift {
 
 interface Payload {
   certificates: Gift[];
-  settings: { validityMonths: number; consultationsPrice: number };
+  settings: { validityMonths: number; consultationsPrice: number; homeStrip: boolean };
 }
 
 const STATUS_FILTERS: { value: 'ALL' | GiftDisplayStatus; label: string }[] = [
@@ -82,6 +85,9 @@ const EVENT_LABEL: Record<string, string> = {
   paid: 'Оплачено',
   email_sent: 'Лист надіслано',
   email_failed: 'Лист НЕ надіслано',
+  staff_notified: 'Повідомлено підтримку',
+  buyer_notified: 'Покупцеві: подарунок активовано',
+  expiry_reminder: 'Нагадування про строк дії',
   recipient_changed: 'Змінено пошту отримувача',
   extended: 'Строк продовжено',
   redeemed: 'Активовано',
@@ -252,6 +258,11 @@ export default function GiftCertificatesView({ initialSearch = '' }: { initialSe
                   </button>
                 </div>
               </div>
+              <label className={`flex items-center gap-2 text-[12.5px] cursor-pointer ${strong}`}>
+                <input type="checkbox" className="w-4 h-4 accent-amber-600" checked={data.settings.homeStrip} disabled={busy}
+                  onChange={(e) => act({ action: 'set_home_strip', on: e.target.checked }, e.target.checked ? 'Смужку про сертифікати на головній увімкнено.' : 'Смужку на головній прибрано.')} />
+                Показувати сертифікати на головній
+              </label>
               <p className={`text-[11px] max-w-md ${muted}`}>
                 Зараз новий сертифікат діє {data.settings.validityMonths} {monthsWord(data.settings.validityMonths)} від дня оплати — це число показується і на сайті.
                 Зміна діє лише на сертифікати, куплені після неї.
@@ -440,6 +451,13 @@ function Details({
           Вручення: {g.delivery === 'TO_RECIPIENT' ? 'лист отримувачу' : 'PDF покупцеві'} ·{' '}
           {g.emailSentAt ? `лист надіслано ${fmtDateTime(g.emailSentAt)}` : paid ? 'лист ще не надіслано' : 'лист піде після оплати'}
         </p>
+        {g.delivery === 'TO_RECIPIENT' && g.deliverAt && (
+          <p className={g.recipientSentAt ? muted : strong}>
+            День вручення: {formatGiftDate(g.deliverAt)} ·{' '}
+            {g.recipientSentAt ? `отримувачу надіслано ${fmtDateTime(g.recipientSentAt)}` : 'отримувачу ще не надіслано (піде вранці цього дня; «Надіслати» — піде одразу)'}
+          </p>
+        )}
+        {g.expiryReminderSentAt && <p className={muted}>Нагадування про строк надіслано {fmtDateTime(g.expiryReminderSentAt)}</p>}
         {g.emailError && <p className={dark ? 'text-rose-300' : 'text-rose-700'}>Помилка листа: {g.emailError}</p>}
         {g.message && <p className={`italic ${muted}`}>Побажання: «{g.message}»</p>}
         {g.buyerPhone && <p className={muted}>Телефон покупця: {g.buyerPhone}</p>}

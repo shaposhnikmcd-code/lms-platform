@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useRouter } from '@/i18n/navigation';
 import type { GiftContent } from '../_content/uk';
-import { pluralForms, pluralUk, normalizeGiftCode, GIFT_MESSAGE_MAX, GIFT_NAME_MAX, type GiftKind } from '@/lib/giftCertificateRules';
+import { pluralForms, pluralUk, kyivDateOffset, normalizeGiftCode, GIFT_MESSAGE_MAX, GIFT_NAME_MAX, type GiftKind } from '@/lib/giftCertificateRules';
 
 /// Сторінка купівлі подарункового сертифіката. Три кроки на одній сторінці: що подарувати →
 /// як вручити → дані покупця; праворуч — підсумок із ціною, яку рахує сервер
@@ -18,6 +18,8 @@ interface Props {
   courses: CourseOption[];
   bundles: BundleOption[];
   validityMonths: number;
+  /// На скільки днів наперед можна відкласти лист отримувачу (рахує сервер зі строку дії).
+  maxDeliverDays: number;
   consultationsPrice: number;
   initialKind: GiftKind;
   initialCourse: string | null;
@@ -38,7 +40,7 @@ const GREEN = '#1C3A2E';
 const GOLD = '#D4A017';
 
 export default function GiftPurchaseClient({
-  content: t, locale, courses, bundles, validityMonths, consultationsPrice, initialKind, initialCourse, initialBundle,
+  content: t, locale, courses, bundles, validityMonths, maxDeliverDays, consultationsPrice, initialKind, initialCourse, initialBundle,
 }: Props) {
   const router = useRouter();
   const [kind, setKind] = useState<GiftKind>(initialKind);
@@ -48,6 +50,8 @@ export default function GiftPurchaseClient({
   const [recipientName, setRecipientName] = useState('');
   const [recipientEmail, setRecipientEmail] = useState('');
   const [message, setMessage] = useState('');
+  const [deliverMode, setDeliverMode] = useState<'now' | 'later'>('now');
+  const [deliverOn, setDeliverOn] = useState('');
   const [buyerName, setBuyerName] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
@@ -113,7 +117,7 @@ export default function GiftPurchaseClient({
   const canPay =
     hasSelection && !!quote && !submitting &&
     buyerName.trim().length >= 2 && EMAIL_RE.test(buyerEmail.trim()) &&
-    (delivery === 'TO_BUYER' || recipientEmailValid);
+    (delivery === 'TO_BUYER' || (recipientEmailValid && (deliverMode === 'now' || !!deliverOn)));
 
   async function pay(e: React.FormEvent) {
     e.preventDefault();
@@ -130,6 +134,7 @@ export default function GiftPurchaseClient({
           buyerName, buyerEmail, buyerPhone, delivery,
           recipientName, recipientEmail: delivery === 'TO_RECIPIENT' ? recipientEmail : '',
           message, locale,
+          deliverOn: delivery === 'TO_RECIPIENT' && deliverMode === 'later' ? deliverOn : '',
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { orderReference?: string; amount?: number; error?: string };
@@ -316,6 +321,27 @@ export default function GiftPurchaseClient({
                 </div>
               )}
             </div>
+            {delivery === 'TO_RECIPIENT' && (
+              <fieldset className="mt-4" data-gift-deliver-when>
+                <legend className={label}>{t.deliverWhen}</legend>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-gray-700">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="deliver-when" checked={deliverMode === 'now'} onChange={() => setDeliverMode('now')} className="w-4 h-4 accent-[#D4A017]" />
+                    {t.deliverNow}
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="deliver-when" checked={deliverMode === 'later'} onChange={() => setDeliverMode('later')} className="w-4 h-4 accent-[#D4A017]" />
+                    {t.deliverLater}
+                  </label>
+                  {deliverMode === 'later' && (
+                    <input id="gift-deliver-on" type="date" required aria-label={t.deliverLater} value={deliverOn}
+                      min={kyivDateOffset(1)} max={kyivDateOffset(maxDeliverDays)} onChange={(e) => setDeliverOn(e.target.value)}
+                      className="px-3 py-2 border border-gray-200 rounded-lg bg-white text-[15px] focus:outline-none focus:ring-2 focus:ring-[#D4A017] focus:border-transparent" />
+                  )}
+                </div>
+                {deliverMode === 'later' && <p className={hint}>{t.deliverLaterHint}</p>}
+              </fieldset>
+            )}
             <div className="mt-4">
               <label htmlFor="gift-message" className={label}>{t.message}</label>
               <textarea id="gift-message" className={`${input} min-h-[84px]`} maxLength={GIFT_MESSAGE_MAX} value={message} onChange={(e) => setMessage(e.target.value)} />

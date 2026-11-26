@@ -15,7 +15,7 @@ import {
   courseTitle,
   type GiftSelection,
 } from '@/lib/giftCertificates';
-import { GIFT_NAME_MAX, GIFT_MESSAGE_MAX, type GiftKind } from '@/lib/giftCertificateRules';
+import { GIFT_NAME_MAX, GIFT_MESSAGE_MAX, giftMaxDeliverDays, kyivDateOffset, type GiftKind } from '@/lib/giftCertificateRules';
 
 /// Публічний API подарункових сертифікатів.
 /// GET  — що можна подарувати: курси й пакети з актуальними цінами, ціна сертифіката на
@@ -138,6 +138,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Вкажіть пошту отримувача — на неї прийде сертифікат' }, { status: 400 });
     }
 
+    // День вручення отримувачу: від завтра (за Києвом) і не далі, ніж дозволяє строк дії.
+    let deliverAt: Date | null = null;
+    const deliverOn = typeof body.deliverOn === 'string' ? body.deliverOn.trim() : '';
+    if (delivery === 'TO_RECIPIENT' && deliverOn) {
+      const maxDays = giftMaxDeliverDays(await getGiftValidityMonths());
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(deliverOn) || deliverOn < kyivDateOffset(1) || deliverOn > kyivDateOffset(maxDays)) {
+        return NextResponse.json({ error: `Оберіть день вручення: від завтра і не пізніше ніж за ${maxDays} днів` }, { status: 400 });
+      }
+      deliverAt = new Date(`${deliverOn}T00:00:00.000Z`);
+      if (Number.isNaN(deliverAt.getTime())) return NextResponse.json({ error: 'Невалідна дата вручення' }, { status: 400 });
+    }
+
     const session = await getServerSession(authOptions);
     const role = (session?.user as { role?: string } | undefined)?.role;
     const isAdminTest = role === 'ADMIN' || role === 'MANAGER';
@@ -151,6 +163,7 @@ export async function POST(req: NextRequest) {
       recipientName: recipientName || null,
       recipientEmail: recipientEmail && EMAIL_RE.test(recipientEmail) ? recipientEmail : null,
       message: message || null,
+      deliverAt,
       locale: str(body.locale, 5) || 'uk',
       isAdminTest,
     });

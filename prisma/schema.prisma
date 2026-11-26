@@ -1481,6 +1481,13 @@ model GiftCertificate {
   expiresAt      DateTime?
   emailSentAt    DateTime?
   emailError     String?
+  /// Відкладене вручення: день, коли лист із сертифікатом має піти ОТРИМУВАЧУ (північ UTC
+  /// обраної дати). NULL — одразу після оплати. Покупцеві лист іде одразу завжди.
+  deliverAt      DateTime?
+  /// Коли лист реально пішов отримувачу. NULL при `deliverAt` у минулому → добирає cron.
+  recipientSentAt DateTime?
+  /// Нагадування «строк дії спливає» надіслано. Продовження строку адміном скидає в NULL.
+  expiryReminderSentAt DateTime?
   redeemedAt     DateTime?
   redeemedEmail  String?
   redeemedUserId String?
@@ -1507,6 +1514,7 @@ model GiftCertificateEvent {
   id            String          @id @default(cuid())
   certificateId String
   certificate   GiftCertificate @relation(fields: [certificateId], references: [id], onDelete: Cascade)
+  /// staff_notified | buyer_notified | expiry_reminder |
   /// created | paid | email_sent | email_failed | recipient_changed | extended | redeemed |
   /// provisioned | provision_failed | cancelled | restored | consultation_used | note
   type          String

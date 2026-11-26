@@ -4,6 +4,8 @@ import { isAdmin, getAdminActor } from '@/lib/adminAuth';
 import {
   getGiftValidityMonths,
   getGiftConsultationsPrice,
+  getGiftHomeStrip,
+  onGiftPaid,
   logGiftEvent,
   markGiftPaid,
   provisionGift,
@@ -17,16 +19,19 @@ import {
   GIFT_VALIDITY_MAX_MONTHS,
   GIFT_CONSULTATIONS_PRICE_SETTING_KEY,
   GIFT_CONSULTATIONS_COUNT,
+  GIFT_HOME_STRIP_SETTING_KEY,
   GIFT_NAME_MAX,
   addMonths,
 } from '@/lib/giftCertificateRules';
 import { revalidateLocalized } from '@/lib/revalidatePaths';
+import { revalidatePath } from 'next/cache';
 
 /// Адмінка подарункових сертифікатів (/dashboard/admin/gift-certificates). Лише ADMIN.
 /// GET  — усі сертифікати + налаштування (строк дії нових, ціна консультацій).
 /// POST — `{ action, id?, ... }`:
 ///   set_validity { months }            строк дії НОВИХ сертифікатів (видані не змінюються)
 ///   set_consultations_price { price }
+///   set_home_strip { on }              смужка про сертифікати на головній
 ///   change_recipient { id, email, name?, resend? }
 ///   resend { id, target: 'buyer' | 'recipient' | 'both' }
 ///   extend { id, months }              продовжити строк (від сьогодні або від дати закінчення — що пізніше)
@@ -55,12 +60,13 @@ async function listAll() {
 }
 
 async function payload() {
-  const [certificates, validityMonths, consultationsPrice] = await Promise.all([
+  const [certificates, validityMonths, consultationsPrice, homeStrip] = await Promise.all([
     listAll(),
     getGiftValidityMonths(),
     getGiftConsultationsPrice(),
+    getGiftHomeStrip(),
   ]);
-  return { certificates, settings: { validityMonths, consultationsPrice } };
+  return { certificates, settings: { validityMonths, consultationsPrice, homeStrip } };
 }
 
 export async function GET(req: NextRequest) {
@@ -102,6 +108,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(await payload());
     }
 
+    if (action === 'set_home_strip') {
+      const value = body.on === true ? 1 : 0;
+      await prisma.appSetting.upsert({
+        where: { key: GIFT_HOME_STRIP_SETTING_KEY },
+        create: { key: GIFT_HOME_STRIP_SETTING_KEY, value },
+        update: { value },
+      });
+      try { revalidatePath('/[locale]', 'page'); } catch { /* маршрут ще не відвідували */ }
+      return NextResponse.json(await payload());
+    }
+
     const id = typeof body.id === 'string' ? body.id : '';
     const cert = id ? await prisma.giftCertificate.findUnique({ where: { id } }) : null;
     if (!cert) return bad('Сертифікат не знайдено', 404);
@@ -140,7 +157,8 @@ export async function POST(req: NextRequest) {
       const now = new Date();
       const from = cert.expiresAt && cert.expiresAt.getTime() > now.getTime() ? cert.expiresAt : now;
       const expiresAt = addMonths(from, months);
-      await prisma.giftCertificate.update({ where: { id }, data: { expiresAt } });
+      // Новий строк — нове нагадування перед його кінцем.
+      await prisma.giftCertificate.update({ where: { id }, data: { expiresAt, expiryReminderSentAt: null } });
       await logGiftEvent(id, 'extended', actor, { from: cert.expiresAt?.toISOString() ?? null, to: expiresAt.toISOString(), months });
       return NextResponse.json(await payload());
     }
@@ -170,13 +188,13 @@ export async function POST(req: NextRequest) {
           data: { status: 'ACTIVE', expiresAt: addMonths(now, cert.validMonths) },
         });
         await logGiftEvent(id, 'paid', actor, { manual: true, afterHold: true });
-        await sendGiftEmails(updated, { actor });
+        await onGiftPaid(updated, actor);
       } else {
         await prisma.giftCertificate.update({ where: { id }, data: { paymentStatus: 'PENDING' } });
         const paid = await markGiftPaid(cert.orderReference);
         if (paid.outcome !== 'paid') return bad('Не вдалось позначити оплаченим');
         await logGiftEvent(id, 'note', actor, { text: 'Оплату підтверджено вручну з адмінки' });
-        await sendGiftEmails(paid.certificate, { actor });
+        await onGiftPaid(paid.certificate, actor);
       }
       return NextResponse.json(await payload());
     }

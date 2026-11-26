@@ -6,6 +6,7 @@ import { COURSES_CATALOG } from '@/lib/coursesCatalog';
 import { getEffectiveCoursePrices } from '@/lib/coursePrice';
 import { getGiftValidityMonths, getGiftConsultationsPrice, courseTitle } from '@/lib/giftCertificates';
 import { giftContent } from './_content/uk';
+import { giftMaxDeliverDays } from '@/lib/giftCertificateRules';
 import GiftPurchaseClient from './_components/GiftPurchaseClient';
 
 const getContent = getTranslatedContent(giftContent, 'gift-page', {
@@ -64,6 +65,7 @@ export default async function GiftPage({
       courses={courses}
       bundles={bundleOptions}
       validityMonths={validityMonths}
+      maxDeliverDays={giftMaxDeliverDays(validityMonths)}
       consultationsPrice={consultationsPrice}
       initialKind={initialKind}
       initialCourse={sp.course && courses.some((c) => c.slug === sp.course) ? sp.course : null}

@@ -298,6 +298,8 @@
     "videoUnavailable": "Video unavailable"
   },
   "GiftStrip": {
+    "homeTitle": "Gift certificate",
+    "homeText": "Give someone close to you a course, a course bundle or consultations with a psychologist of the Institute.",
     "coursesTitle": "Gift certificate",
     "coursesText": "Give someone close to you a course or a course bundle — the certificate arrives by email right after payment.",
     "consultationsTitle": "Gift certificate for consultations",
