@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import prisma from "@/lib/prisma";
 import { LOCALES, localeUrl } from "@/lib/seo";
+import { getHiddenSitePaths } from "@/lib/sitePages";
 
 // Sitemap перегенеровується раз на годину — новини публікуються не частіше.
 export const revalidate = 3600;
@@ -61,12 +62,15 @@ function entry(
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const now = new Date();
+  // Сторінки, сховані адміном, у мапу сайту не йдуть (разом з окремими новинами).
+  const hidden = await getHiddenSitePaths();
+  const newsHidden = hidden.includes('/news');
 
   // Ті самі умови видимості, що й на публічній /news/[slug]:
   // published, не blueprint, і не в активній паузі.
   let news: Array<{ slug: string; updatedAt: Date }> = [];
   try {
-    news = await prisma.news.findMany({
+    if (!newsHidden) news = await prisma.news.findMany({
       where: {
         published: true,
         isTemplate: false,
@@ -81,7 +85,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
 
   return [
-    ...STATIC_ROUTES.flatMap((r) =>
+    ...STATIC_ROUTES.filter((r) => !hidden.includes(r.path)).flatMap((r) =>
       entry(r.path, { priority: r.priority, changeFrequency: r.changeFrequency, lastModified: now }),
     ),
     ...news.flatMap((n) =>

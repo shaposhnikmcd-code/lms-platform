@@ -10,7 +10,7 @@ import { FaBars, FaTimes, FaChevronDown } from "react-icons/fa";
 import AuthButtons from "@/components/AuthButtons";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 
-export default function Navbar() {
+export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -44,7 +44,8 @@ export default function Navbar() {
   type NavLink = { href: string; label: string; prefetch?: false };
 
   // Порядок від найважливішого до найменш — overflow тікає у "Ще" з кінця.
-  const allLinks: NavLink[] = [
+  // Сторінки, сховані адміном («Сторінки сайту» на головній адмінки), у меню не потрапляють.
+  const allLinks: NavLink[] = ([
     { href: "/", label: t("home") },
     { href: "/courses", label: t("courses") },
     { href: "/yearly-program", label: t("yearly-program") },
@@ -56,7 +57,7 @@ export default function Navbar() {
     { href: "/charity", label: t("charity"), prefetch: false },
     { href: "/partners", label: t("partners"), prefetch: false },
     { href: "/additional-materials", label: t("additionalMaterials"), prefetch: false },
-  ];
+  ] as NavLink[]).filter((l) => !hiddenPaths.includes(l.href));
 
   const isActive = (path: string) => isActivePath(path);
 

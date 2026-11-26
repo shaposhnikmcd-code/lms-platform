@@ -6,6 +6,7 @@ import SessionProviderWrapper from "@/components/SessionProviderWrapper";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import CookieBanner from "@/components/CookieBanner";
+import { getHiddenSitePaths } from "@/lib/sitePages";
 import "../globals.css";
 
 export default async function LocaleLayout({
@@ -25,11 +26,13 @@ export default async function LocaleLayout({
   // і ламало ISR для маркетингових сторінок. SessionProvider підтягне session
   // client-side через /api/auth/session при потребі (useSession в Navbar/AuthButtons).
   const messages = await getMessages();
+  // Сторінки, які адмін сховав із меню. Читання кешоване з тегом — layout лишається статичним.
+  const hiddenPaths = await getHiddenSitePaths();
 
   return (
     <NextIntlClientProvider messages={messages}>
       <SessionProviderWrapper>
-        <Navbar />
+        <Navbar hiddenPaths={hiddenPaths} />
         <main className="flex-1">{children}</main>
         <Footer />
         <CookieBanner />

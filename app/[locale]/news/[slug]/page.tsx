@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import prisma from "@/lib/prisma";
 import { buildPageMetadata } from "@/lib/seo";
 import { notFound } from "next/navigation";
+import { isSitePageHidden } from "@/lib/sitePages";
 import { Link } from "@/i18n/navigation";
 import { FaCalendar, FaUser } from "react-icons/fa";
 import BackButton from "@/components/BackButton";
@@ -150,6 +151,8 @@ export default async function NewsItemPage({ params, searchParams }: Props) {
   // У preview-режимі (адмін/менеджер) показуємо й unpublished/template — для
   // редакторського превʼю до публікації.
   if (!item) notFound();
+  // Розділ новин сховано адміном — окремі новини теж недоступні (превʼю для адміна працює).
+  if (!allowDraft && (await isSitePageHidden('news'))) notFound();
   if (!allowDraft && (!item.published || isSuspended || item.isTemplate)) notFound();
 
   const related = await prisma.news.findMany({

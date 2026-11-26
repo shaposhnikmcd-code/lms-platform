@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
+import { notFound } from "next/navigation";
+import { isSitePageHidden } from "@/lib/sitePages";
 
 const sysFont = '-apple-system, BlinkMacSystemFont, sans-serif';
 
@@ -11,6 +13,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 }
 
 export default async function PartnersPage() {
+  if (await isSitePageHidden('partners')) notFound();
   const t = await getTranslations("Common");
   return (
     <main style={{ minHeight: '100vh', background: '#FAF6F0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

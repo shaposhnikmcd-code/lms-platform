@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { isSitePageHidden } from "@/lib/sitePages";
 import prisma from "@/lib/prisma";
 import { getTranslatedContent } from "@/lib/translate";
 import { buildPageMetadata } from "@/lib/seo";
@@ -38,6 +40,8 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function NewsPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  // Сторінку сховав адмін («Сторінки сайту») — для відвідувача її немає.
+  if (await isSitePageHidden('news')) notFound();
   const c = await getContent(locale);
 
   // Read-time auto-publish: якщо у NewsPage є staged-копія з nextPublishAt що

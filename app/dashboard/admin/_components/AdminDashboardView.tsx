@@ -20,6 +20,7 @@ import {
   HiOutlineXMark,
 } from 'react-icons/hi2';
 import SyncDivisionsButton from './SyncDivisionsButton';
+import SitePagesPanel from './SitePagesPanel';
 import { useAdminTheme, type Theme } from './adminTheme';
 import { AdminShell, AdminPanel } from './AdminShell';
 import SalesChart from './SalesChart';
@@ -441,6 +442,10 @@ export default function AdminDashboardView({ data }: { data: AdminDashboardData 
 
             <div className={`mt-4 pt-4 border-t ${dark ? 'border-white/[0.06]' : 'border-stone-300/50'}`}>
               <SyncDivisionsButton theme={theme} />
+            </div>
+
+            <div className={`mt-4 pt-4 border-t ${dark ? 'border-white/[0.06]' : 'border-stone-300/50'}`}>
+              <SitePagesPanel theme={theme} />
             </div>
           </AdminPanel>
         </aside>
