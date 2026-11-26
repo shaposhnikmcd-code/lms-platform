@@ -21,6 +21,7 @@ import {
   GIFT_CONSULTATIONS_COUNT,
   GIFT_HOME_STRIP_SETTING_KEY,
   GIFT_NAME_MAX,
+  kyivDateOffset,
   addMonths,
 } from '@/lib/giftCertificateRules';
 import { revalidateLocalized } from '@/lib/revalidatePaths';
@@ -33,6 +34,7 @@ import { revalidatePath } from 'next/cache';
 ///   set_consultations_price { price }
 ///   set_home_strip { on }              смужка про сертифікати на головній
 ///   change_recipient { id, email, name?, resend? }
+///   set_deliver_at { id, date }        перенести день вручення отримувачу (YYYY-MM-DD)
 ///   resend { id, target: 'buyer' | 'recipient' | 'both' }
 ///   extend { id, months }              продовжити строк (від сьогодні або від дати закінчення — що пізніше)
 ///   cancel { id } / restore { id }
@@ -138,6 +140,20 @@ export async function POST(req: NextRequest) {
       if (body.resend === true && updated.paymentStatus === 'PAID' && updated.status === 'ACTIVE') {
         await sendGiftEmails(updated, { only: 'recipient', actor });
       }
+      return NextResponse.json(await payload());
+    }
+
+    if (action === 'set_deliver_at') {
+      const date = typeof body.date === 'string' ? body.date.trim() : '';
+      if (cert.delivery !== 'TO_RECIPIENT' || !cert.recipientEmail) return bad('У сертифіката немає пошти отримувача');
+      if (cert.recipientSentAt) return bad('Отримувачу сертифікат уже надіслано');
+      if (cert.status !== 'ACTIVE') return bad('День вручення можна змінити лише в оплаченого невикористаного сертифіката');
+      const lastDay = cert.expiresAt ? cert.expiresAt.toISOString().slice(0, 10) : '9999-12-31';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < kyivDateOffset(1) || date >= lastDay) return bad('День вручення — від завтра і до кінця строку дії сертифіката');
+      const deliverAt = new Date(`${date}T00:00:00.000Z`);
+      if (Number.isNaN(deliverAt.getTime())) return bad('Невалідна дата');
+      await prisma.giftCertificate.update({ where: { id }, data: { deliverAt } });
+      await logGiftEvent(id, 'deliver_date_changed', actor, { from: cert.deliverAt?.toISOString() ?? null, to: deliverAt.toISOString() });
       return NextResponse.json(await payload());
     }
 

@@ -388,6 +388,53 @@ export async function markGiftPaymentFailed(orderReference: string): Promise<boo
   return flip.count > 0;
 }
 
+export type GiftRefundResult =
+  | { outcome: 'not_found' }
+  | { outcome: 'already' }
+  | { outcome: 'partial' }
+  | { outcome: 'cancelled' }
+  | { outcome: 'redeemed' };
+
+/// WayForPay повернув гроші за сертифікат. Повне повернення невикористаного сертифіката
+/// скасовує його автоматично (гроші повернуто — подарунок недійсний, активувати не можна).
+/// Уже активований лишається активованим: чи забирати доступ у людини, вирішує підтримка.
+/// Часткове повернення нічого не міняє. У всіх випадках підтримка отримує лист.
+export async function handleGiftRefund(orderReference: string, refundedAmount: number | null): Promise<GiftRefundResult> {
+  const cert = await prisma.giftCertificate.findUnique({ where: { orderReference } });
+  if (!cert) return { outcome: 'not_found' };
+  if (cert.paymentStatus === 'REFUNDED') return { outcome: 'already' };
+
+  if (refundedAmount !== null && refundedAmount < cert.amount) {
+    await logGiftEvent(cert.id, 'refunded', null, { partial: true, refundedAmount, amount: cert.amount });
+    await alertStaffAboutGift(
+      cert,
+      `Часткове повернення коштів за сертифікат ${cert.code}`,
+      'Часткове повернення коштів',
+      `<p>WayForPay повернув <strong>${refundedAmount.toLocaleString('uk-UA')} ₴</strong> із ${cert.amount.toLocaleString('uk-UA')} ₴ за подарунковий сертифікат. Сертифікат <strong>не змінено</strong> — якщо його треба скасувати, зробіть це в адмінці.</p>`,
+      'staff_notified',
+    );
+    return { outcome: 'partial' };
+  }
+
+  const wasRedeemed = cert.status === 'REDEEMED';
+  const flip = await prisma.giftCertificate.updateMany({
+    where: { id: cert.id, paymentStatus: { not: 'REFUNDED' } },
+    data: { paymentStatus: 'REFUNDED', ...(wasRedeemed ? {} : { status: 'CANCELLED' }) },
+  });
+  if (flip.count === 0) return { outcome: 'already' };
+  await logGiftEvent(cert.id, 'refunded', null, { refundedAmount, prevStatus: cert.status, cancelled: !wasRedeemed });
+  await alertStaffAboutGift(
+    cert,
+    `Повернення коштів за сертифікат ${cert.code}`,
+    'Повернення коштів за сертифікат',
+    wasRedeemed
+      ? `<p>WayForPay повернув гроші за подарунковий сертифікат, який <strong>уже активовано</strong>${cert.redeemedEmail ? ` на ${esc(cert.redeemedEmail)}` : ''}. Доступ до навчання лишився відкритим — вирішіть, чи закривати його.</p>`
+      : `<p>WayForPay повернув гроші за подарунковий сертифікат. Його <strong>скасовано автоматично</strong>: активувати його вже не можна.</p>`,
+    'staff_notified',
+  );
+  return { outcome: wasRedeemed ? 'redeemed' : 'cancelled' };
+}
+
 // ───────────────────────────── PDF і листи ─────────────────────────────
 
 export async function buildGiftPdf(cert: GiftCertificate): Promise<Uint8Array> {
@@ -470,6 +517,8 @@ export async function sendGiftEmails(
     const valid = cert.expiresAt ? `<p>Сертифікат дійсний до <strong>${esc(formatGiftDate(cert.expiresAt))}</strong>.</p>` : '';
     const errors: string[] = [];
     const sentTo: string[] = [];
+    /// Листи, які пошта свідомо не відправила (pre/localhost без тест-скриньки).
+    const skippedTo: string[] = [];
 
     const toRecipient = cert.delivery === 'TO_RECIPIENT' && !!cert.recipientEmail;
     const deferred = toRecipient && !opts.only && !!cert.deliverAt && !cert.recipientSentAt && cert.deliverAt.getTime() > Date.now();
@@ -493,7 +542,7 @@ export async function sendGiftEmails(
         attachments,
         replyTo: SUPPORT_EMAIL,
       });
-      if (r.ok) sentTo.push('buyer'); else errors.push(`buyer: ${r.error ?? 'unknown'}`);
+      if (r.ok) { sentTo.push('buyer'); if (r.skipped) skippedTo.push('buyer'); } else errors.push(`buyer: ${r.error ?? 'unknown'}`);
     }
 
     if (toRecipient && opts.only !== 'buyer' && !deferred) {
@@ -512,7 +561,7 @@ export async function sendGiftEmails(
         attachments,
         replyTo: SUPPORT_EMAIL,
       });
-      if (r.ok) sentTo.push('recipient'); else errors.push(`recipient: ${r.error ?? 'unknown'}`);
+      if (r.ok) { sentTo.push('recipient'); if (r.skipped) skippedTo.push('recipient'); } else errors.push(`recipient: ${r.error ?? 'unknown'}`);
     }
 
     const error = errors.length ? errors.join('; ').slice(0, 500) : null;
@@ -527,6 +576,7 @@ export async function sendGiftEmails(
     await logGiftEvent(cert.id, error ? 'email_failed' : 'email_sent', opts.actor ?? null, {
       sentTo,
       error,
+      ...(skippedTo.length ? { skipped: skippedTo } : {}),
       ...(deferred ? { recipientScheduledFor: cert.deliverAt!.toISOString() } : {}),
     });
     return error ? { ok: false, error } : { ok: true };
@@ -548,10 +598,33 @@ export async function onGiftPaid(cert: GiftCertificate, actor: string | null = n
   return mail;
 }
 
+function giftAdminLink(cert: Pick<GiftCertificate, 'code'>): string {
+  return `${giftBaseUrl()}/dashboard/admin/gift-certificates?q=${encodeURIComponent(cert.code)}`;
+}
+
+/// Лист підтримці про сертифікат, який потребує уваги людини (повернення коштів, доступ
+/// не видано). `html` — уже готовий HTML (усе з БД екранувати через `esc`). Не кидає.
+async function alertStaffAboutGift(cert: GiftCertificate, subject: string, title: string, html: string, eventType: string): Promise<void> {
+  try {
+    const body = `
+      ${html}
+      <p style="margin-top:14px;color:#57534e;font-size:13px">Сертифікат <strong>${esc(cert.code)}</strong> · ${esc(cert.title)} · покупець ${esc(cert.buyerName)} (${esc(cert.buyerEmail)})</p>
+      ${button(giftAdminLink(cert), 'Відкрити в адмінці')}`;
+    const sent: string[] = [];
+    for (const to of staffNotifyEmails()) {
+      const r = await sendEmail({ to, subject, html: emailShell(title, body) });
+      if (r.ok && !r.skipped) sent.push(to);
+    }
+    await logGiftEvent(cert.id, eventType, null, { sent });
+  } catch (e) {
+    console.error('[gift] staff alert failed:', cert.code, e);
+  }
+}
+
 /// Лист підтримці «куплено сертифікат на консультації». Не кидає.
 async function notifyStaffConsultationsGift(cert: GiftCertificate): Promise<void> {
   try {
-    const link = `${giftBaseUrl()}/dashboard/admin/gift-certificates?q=${encodeURIComponent(cert.code)}`;
+    const link = giftAdminLink(cert);
     const row = (k: string, v: string) => `<tr><td style="padding:3px 14px 3px 0;color:#78716c;white-space:nowrap">${esc(k)}</td><td style="padding:3px 0">${v}</td></tr>`;
     const body = `
       <p>На сайті купили подарунковий сертифікат на 3 консультації з психологом. Отримувач напише на цю скриньку, щоб записатись.</p>
@@ -797,6 +870,19 @@ export async function redeemGiftCertificate(args: {
   await logGiftEvent(cert.id, 'redeemed', args.actor ?? null, { email: user.email, slugs, alreadyOwned: owned });
 
   const provision = await provisionGift(cert.id);
+  if (!provision.ok) {
+    // Людина бачить «сертифікат активовано», а листа з входом не отримає, доки recon-cron
+    // (раз на добу) не добере доступ. Підтримка має знати одразу, а не від самої людини.
+    await alertStaffAboutGift(
+      cert,
+      `Сертифікат ${cert.code} активовано, але доступ не видано`,
+      'Доступ за сертифікатом не видано',
+      `<p>Сертифікат активовано на <strong>${esc(user.email)}</strong>, але доступ до навчання видано не повністю:</p>
+       <p style="font-family:monospace;font-size:12.5px;color:#9f1239">${esc(provision.errors.join('; ').slice(0, 600))}</p>
+       <p>Система спробує ще раз уночі. Щоб не чекати — кнопка «Видати доступ ще раз» у картці сертифіката.</p>`,
+      'staff_notified',
+    );
+  }
 
   if (cert.kind === 'BUNDLE' && cert.bundleId) {
     try {

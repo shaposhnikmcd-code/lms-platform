@@ -1,5 +1,5 @@
 import { GIFT_ORDER_PREFIX } from '@/lib/giftCertificateRules';
-import { markGiftPaid, markGiftPaymentFailed, onGiftPaid } from '@/lib/giftCertificates';
+import { markGiftPaid, markGiftPaymentFailed, onGiftPaid, handleGiftRefund } from '@/lib/giftCertificates';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import type { YearlyProgramSubscriptionStatus } from '@prisma/client';
@@ -1034,15 +1034,29 @@ async function handleRefundCallback(args: {
 
   // Конектор живе в окремій таблиці ConnectorOrder зі своїм ручним флоу в адмінці —
   // автоматом статус не перебиваємо, лишаємо слід у логу callback-ів.
-  // Подарунковий сертифікат — так само вручну: адмін скасовує його в розділі сертифікатів
-  // (якщо його вже активовано, рішення про доступ приймає людина, не автомат).
+  // Подарунковий сертифікат: повне повернення невикористаного — скасовує його автоматично
+  // (інакше подарунок, за який повернули гроші, лишався б дійсним). Уже активований і
+  // часткове повернення розбирає людина — підтримка отримує лист у кожному випадку.
   if (args.kind === 'gift') {
+    const refund = await handleGiftRefund(args.orderReference, args.refundedAmount);
+    if (refund.outcome === 'cancelled') {
+      return { prevStatus: 'PAID', skipped: false, skipReason: null, errorMsg: null, actions: [...actions, 'gift:refunded', 'gift:cancelled'] };
+    }
+    const reason =
+      refund.outcome === 'redeemed' ? 'refund_gift_already_redeemed'
+      : refund.outcome === 'partial' ? 'refund_gift_partial'
+      : refund.outcome === 'already' ? 'already_refunded'
+      : 'order_not_found';
     return {
-      prevStatus: null,
+      prevStatus: refund.outcome === 'not_found' ? null : 'PAID',
       skipped: true,
-      skipReason: 'refund_gift_manual',
-      errorMsg: `Refund (${args.transactionStatus}) для подарункового сертифіката ${args.orderReference} — скасувати вручну в адмінці`,
-      actions: [...actions, 'skip:refund_gift_manual'],
+      skipReason: reason,
+      errorMsg:
+        refund.outcome === 'redeemed' ? `Refund для вже активованого сертифіката ${args.orderReference} — доступ лишився, рішення за підтримкою`
+        : refund.outcome === 'partial' ? `Частковий refund для сертифіката ${args.orderReference} — сертифікат не змінено`
+        : refund.outcome === 'not_found' ? `Refund: сертифіката ${args.orderReference} немає в базі`
+        : null,
+      actions: [...actions, ...(refund.outcome === 'redeemed' ? ['gift:refunded'] : []), `skip:${reason}`],
     };
   }
   if (args.kind === 'connector') {

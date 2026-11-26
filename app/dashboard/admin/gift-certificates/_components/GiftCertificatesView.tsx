@@ -88,6 +88,8 @@ const EVENT_LABEL: Record<string, string> = {
   staff_notified: 'Повідомлено підтримку',
   buyer_notified: 'Покупцеві: подарунок активовано',
   expiry_reminder: 'Нагадування про строк дії',
+  refunded: 'Повернення коштів',
+  deliver_date_changed: 'Змінено день вручення',
   recipient_changed: 'Змінено пошту отримувача',
   extended: 'Строк продовжено',
   redeemed: 'Активовано',
@@ -426,6 +428,7 @@ function Details({
   const [recipientEmail, setRecipientEmail] = useState(g.recipientEmail ?? '');
   const [recipientName, setRecipientName] = useState(g.recipientName ?? '');
   const [extendMonths, setExtendMonths] = useState('3');
+  const [deliverDate, setDeliverDate] = useState(g.deliverAt ? g.deliverAt.slice(0, 10) : '');
   const [redeemEmail, setRedeemEmail] = useState(g.recipientEmail ?? '');
   const [note, setNote] = useState(g.adminNote ?? '');
 
@@ -449,7 +452,7 @@ function Details({
         <p className={muted}>Строк: {g.validMonths} {monthsWord(g.validMonths)}{g.expiresAt ? `, діє до ${formatGiftDate(g.expiresAt)}` : ''}</p>
         <p className={muted}>
           Вручення: {g.delivery === 'TO_RECIPIENT' ? 'лист отримувачу' : 'PDF покупцеві'} ·{' '}
-          {g.emailSentAt ? `лист надіслано ${fmtDateTime(g.emailSentAt)}` : paid ? 'лист ще не надіслано' : 'лист піде після оплати'}
+          {g.emailSentAt ? `${g.delivery === 'TO_RECIPIENT' && g.deliverAt && !g.recipientSentAt ? 'покупцеві лист' : 'лист'} надіслано ${fmtDateTime(g.emailSentAt)}` : paid ? 'лист ще не надіслано' : 'лист піде після оплати'}
         </p>
         {g.delivery === 'TO_RECIPIENT' && g.deliverAt && (
           <p className={g.recipientSentAt ? muted : strong}>
@@ -506,6 +509,18 @@ function Details({
               <button type="button" className={btn} disabled={busy || !recipientEmail.trim()}
                 onClick={() => act({ action: 'change_recipient', id: g.id, email: recipientEmail, name: recipientName, resend: true }, 'Пошту отримувача змінено, сертифікат надіслано на нову адресу.')}>
                 Змінити і надіслати
+              </button>
+            </div>
+          </div>
+        )}
+        {live && g.delivery === 'TO_RECIPIENT' && g.deliverAt && !g.recipientSentAt && (
+          <div>
+            <label className={labelCls}>День вручення отримувачу</label>
+            <div className="flex flex-wrap gap-2">
+              <input aria-label="День вручення" type="date" className={`${inputCls} w-44`} value={deliverDate} onChange={(e) => setDeliverDate(e.target.value)} />
+              <button type="button" className={btn} disabled={busy || !deliverDate || deliverDate === g.deliverAt.slice(0, 10)}
+                onClick={() => act({ action: 'set_deliver_at', id: g.id, date: deliverDate }, 'День вручення змінено.')}>
+                Перенести
               </button>
             </div>
           </div>
@@ -600,6 +615,9 @@ function Details({
             <li key={e.id}>
               <span className={`tabular-nums ${muted}`}>{fmtDateTime(e.createdAt)}</span>{' '}
               <span className={strong}>{EVENT_LABEL[e.type] ?? e.type}</span>
+              {Array.isArray(e.metadata?.skipped) && e.metadata.skipped.length > 0 && (
+                <span className={dark ? 'text-amber-300' : 'text-amber-700'}> · тестовий сайт: лист реально не пішов</span>
+              )}
               {e.actor && <span className={muted}> · {e.actor}</span>}
             </li>
           ))}

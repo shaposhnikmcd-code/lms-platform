@@ -1514,7 +1514,7 @@ model GiftCertificateEvent {
   id            String          @id @default(cuid())
   certificateId String
   certificate   GiftCertificate @relation(fields: [certificateId], references: [id], onDelete: Cascade)
-  /// staff_notified | buyer_notified | expiry_reminder |
+  /// staff_notified | buyer_notified | expiry_reminder | refunded | deliver_date_changed |
   /// created | paid | email_sent | email_failed | recipient_changed | extended | redeemed |
   /// provisioned | provision_failed | cancelled | restored | consultation_used | note
   type          String
