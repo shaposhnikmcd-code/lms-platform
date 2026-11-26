@@ -88,6 +88,7 @@
     "institute": "Ukraiński Instytut Służby i Psychoterapii",
     "email": "Poczta",
     "techSupport": "Wsparcie techniczne",
+    "gift": "Bony podarunkowe",
     "accessibility": "Dostępność",
     "allRightsReserved": "Wszelkie prawa zastrzeżone."
   },
@@ -295,6 +296,13 @@
     "accessDeniedDesc": "Aby obejrzeć tę lekcję, musisz kupić kurs",
     "videoUnavailable": "Wideo niedostępne"
   },
+  "GiftStrip": {
+    "coursesTitle": "Bon podarunkowy",
+    "coursesText": "Podaruj bliskiej osobie kurs lub pakiet kursów — bon przyjdzie na e-mail od razu po opłaceniu.",
+    "consultationsTitle": "Bon podarunkowy na konsultacje",
+    "consultationsText": "Trzy konsultacje z psychologiem Instytutu — w prezencie dla bliskiej osoby.",
+    "cta": "Wybierz prezent"
+  },
   "PurchaseModal": {
     "buyAria": "Kup",
     "closeAria": "Zamknij",
@@ -310,6 +318,7 @@
     "promoError": "Błąd weryfikacji kodu promocyjnego",
     "loading": "Ładowanie...",
     "btnPay": "Kup kurs",
+    "giftLink": "🎁 Kupujesz na prezent? <link>Zamów bon podarunkowy</link>",
     "offerConsent": "Klikając przycisk płatności, akceptujesz <link>ofertę publiczną</link>",
     "btnPayModule": "Opłać moduł",
     "moduleBoxTitle": "PŁATNOŚĆ ZA JEDEN MODUŁ",

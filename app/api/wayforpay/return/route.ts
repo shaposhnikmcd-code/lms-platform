@@ -37,6 +37,10 @@ function getBaseUrl(req: NextRequest): string {
 }
 
 function buildSuccessUrl(baseUrl: string, orderRef: string, type: string): string {
+  // Подарунковий сертифікат має власну сторінку «дякуємо»: там код, PDF і що робити далі.
+  if (type === 'gift' && orderRef) {
+    return `${baseUrl}/gift/thanks?order=${encodeURIComponent(orderRef)}`;
+  }
   const params = new URLSearchParams();
   if (type) params.set('type', type);
   if (orderRef) params.set('orderRef', orderRef);
@@ -46,6 +50,7 @@ function buildSuccessUrl(baseUrl: string, orderRef: string, type: string): strin
 
 function detectType(orderReference: string): string {
   if (orderReference.startsWith('connector_')) return 'connector';
+  if (orderReference.startsWith('gift_')) return 'gift';
   if (orderReference.startsWith('bundle_')) return 'bundle';
   if (orderReference.startsWith('yearly-program-monthly_')) return 'monthly';
   if (orderReference.startsWith('yearly-program_')) return 'yearly';

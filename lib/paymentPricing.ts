@@ -3,12 +3,13 @@
 /// Забезпечує, що clientAmount не може бути підроблений (C1 security fix).
 
 import { orderItemsProductName } from '@/lib/printOrderItems';
+import { GIFT_ORDER_PREFIX } from '@/lib/giftCertificateRules';
 import prisma from './prisma';
 import { COURSES_BY_SLUG } from './coursesCatalog';
 import { YEARLY_PROGRAM_CONFIG } from './yearlyProgramConfig';
 import { getYearlyProgramSettings } from './yearlyProgramSettings';
 
-export type ResolvedPricingKind = 'course' | 'bundle' | 'yearly' | 'monthly' | 'connector';
+export type ResolvedPricingKind = 'course' | 'bundle' | 'yearly' | 'monthly' | 'connector' | 'gift';
 
 export interface ResolvedPricing {
   kind: ResolvedPricingKind;
@@ -50,6 +51,26 @@ export async function resolveServerPricing(args: {
       // Склад замовлення — те, що клієнт бачить у віджеті оплати й квитанції WFP.
       // Сума лишається одним рядком (productCount 1): позиції вже зведені в `amount`.
       productName: orderItemsProductName(order.items),
+      productCount: 1,
+      bundleId: null,
+      paymentCourseId: null,
+    };
+  }
+
+  // Подарунковий сертифікат: сума зафіксована в `GiftCertificate.amount` при створенні
+  // (POST /api/gift — там і ціни курсів, і промокод, і адмін-тест). Оплачений чи скасований
+  // сертифікат вдруге оплатити не можна → null → 400 «Unknown product».
+  if (orderReference.startsWith(GIFT_ORDER_PREFIX)) {
+    const cert = await prisma.giftCertificate.findUnique({
+      where: { orderReference },
+      select: { amount: true, title: true, paymentStatus: true, status: true },
+    });
+    if (!cert || cert.status !== 'PENDING' || cert.paymentStatus === 'PAID' || cert.paymentStatus === 'REFUNDED') return null;
+    const name = `Подарунковий сертифікат: ${cert.title}`;
+    return {
+      kind: 'gift',
+      basePrice: cert.amount,
+      productName: name.length > 120 ? `${name.slice(0, 117)}…` : name,
       productCount: 1,
       bundleId: null,
       paymentCourseId: null,
@@ -155,7 +176,7 @@ export async function applyPromoServerSide(args: {
   // `/api/connector` через `CategoryPromoOverride` category='connector', і результат
   // уже зашитий у `ConnectorOrder.amount`. Будь-який промо тут — це друга знижка
   // поверх першої, причому непомітна для менеджера (сума в замовленні не змінюється).
-  if (orderReference && orderReference.startsWith('connector_')) {
+  if (orderReference && (orderReference.startsWith('connector_') || orderReference.startsWith(GIFT_ORDER_PREFIX))) {
     return { finalPrice: basePrice, promoId: null };
   }
   const code = promoCode.toUpperCase();

@@ -1,9 +1,10 @@
 import { orderItemsAdminLabel } from '@/lib/printOrderItems';
 import prisma from '@/lib/prisma';
+import { giftAdminLabel } from '@/lib/giftCertificateRules';
 import PaymentLogsView, { type PaymentLogsData } from './_components/PaymentLogsView';
 import { pluralModules } from '@/lib/yearlyProgramModules';
 
-const KIND_FILTERS = ['all', 'course', 'bundle', 'yearly', 'monthly', 'connector', 'unknown'] as const;
+const KIND_FILTERS = ['all', 'course', 'bundle', 'yearly', 'monthly', 'connector', 'gift', 'unknown'] as const;
 type KindFilter = (typeof KIND_FILTERS)[number];
 
 const ALLOWED_PAGE_SIZES = [25, 50, 100] as const;
@@ -116,7 +117,7 @@ export default async function PaymentLogsPage({
   const allOrderRefs = Array.from(
     new Set(logs.map((l) => l.orderReference).filter((r): r is string => !!r)),
   );
-  const [paymentRecords, connectorSources] = allOrderRefs.length
+  const [paymentRecords, connectorSources, giftSources] = allOrderRefs.length
     ? await Promise.all([
         prisma.payment.findMany({
           where: { orderReference: { in: allOrderRefs } },
@@ -133,8 +134,12 @@ export default async function PaymentLogsPage({
           where: { orderReference: { in: allOrderRefs } },
           select: { orderReference: true, source: true, phone: true, items: { select: { productId: true, title: true, quantity: true } } },
         }),
+        prisma.giftCertificate.findMany({
+          where: { orderReference: { in: allOrderRefs } },
+          select: { orderReference: true, kind: true, title: true, buyerName: true, buyerEmail: true, buyerPhone: true },
+        }),
       ])
-    : [[], []];
+    : [[], [], []];
   const sourceByOrderRef = new Map<string, 'UIMP' | 'TETYANA'>();
   const productNameByOrderRef = new Map<string, string>();
   const userByOrderRef = new Map<string, { name: string | null; email: string }>();
@@ -157,6 +162,13 @@ export default async function PaymentLogsPage({
     productNameByOrderRef.set(c.orderReference, orderItemsAdminLabel(c.items));
   }
 
+  for (const g of giftSources) {
+    // Подарунковий сертифікат — та сама назва, що й у «Платежах»; клієнт = покупець.
+    productNameByOrderRef.set(g.orderReference, giftAdminLabel(g));
+    userByOrderRef.set(g.orderReference, { name: g.buyerName, email: g.buyerEmail });
+    if (g.buyerPhone) phoneByOrderRef.set(g.orderReference, g.buyerPhone);
+  }
+
   // Резолвимо "Вид" (деталь) під kind-правилами:
   // - course/bundle → назва з Payment (Course.title / Bundle.title)
   // - connector     → "Конектор"          (Тип = "Гра")
@@ -169,6 +181,7 @@ export default async function PaymentLogsPage({
     autoRenew: boolean | null,
   ): string | null {
     if (kind === 'connector') return (orderRef && productNameByOrderRef.get(orderRef)) || 'Конектор';
+    if (kind === 'gift') return (orderRef && productNameByOrderRef.get(orderRef)) || 'Подарунковий сертифікат';
     if (kind === 'yearly') return 'Річна підписка';
     if (kind === 'monthly') {
       // Кілька модулів наперед — та сама назва, що й у Платежах.

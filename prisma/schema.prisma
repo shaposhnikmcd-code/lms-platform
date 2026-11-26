@@ -1438,3 +1438,105 @@ model EmailTemplate {
   updatedAt   DateTime @updatedAt
   updatedBy   String?
 }
+
+/// Подарунковий сертифікат: покупець платить зараз, отримувач активує пізніше.
+/// Три види: COURSES (один чи кілька курсів), BUNDLE (пакет), CONSULTATIONS (3 консультації
+/// з психологом — без коду на PDF, використання відмічає адмін вручну).
+/// Гроші живуть ТУТ (як у `ConnectorOrder`), рядка `Payment` на покупку немає — щоб жоден
+/// наявний шлях видачі доступів (callback, recon-cron) не відкрив курс ПОКУПЦЕВІ.
+/// Доступ отримує той, хто активував код: `redeemedEmail` → Enrollment + подія SendPulse.
+/// «Прострочений» — не окремий статус: це ACTIVE з `expiresAt` у минулому.
+model GiftCertificate {
+  id             String                @id @default(cuid())
+  /// Код, який бачить людина (UIMP-XXXX-XXXX): на PDF, у QR і в посиланні /gift/<code>.
+  code           String                @unique
+  /// orderReference для WayForPay: `gift_<ts>_<rand>`.
+  orderReference String                @unique
+  kind           GiftCertificateKind
+  /// COURSES: slug-и курсів каталогу. Для інших видів порожньо.
+  courseSlugs    String[]              @default([])
+  /// BUNDLE: id пакета (без FK — сертифікат має пережити видалення пакета з вітрини).
+  bundleId       String?
+  /// Знімок того, що подаровано, для PDF/листів/адмінки.
+  title          String
+  /// Сплачено онлайн (з промокодом) і повна ціна без промокоду.
+  amount         Int
+  basePrice      Int
+  promoCode      String?
+  /// Зайняте використання глобального `PromoCode` — повертається в ліміт при Declined.
+  promoCodeId    String?
+  paymentStatus  PaymentStatus         @default(PENDING)
+  status         GiftCertificateStatus @default(PENDING)
+  buyerName      String
+  buyerEmail     String
+  buyerPhone     String?
+  delivery       GiftDelivery
+  recipientName  String?
+  recipientEmail String?
+  message        String?
+  /// Строк дії в місяцях, зафіксований у момент купівлі: зміна налаштування в адмінці
+  /// діє лише на нові сертифікати.
+  validMonths    Int
+  paidAt         DateTime?
+  expiresAt      DateTime?
+  emailSentAt    DateTime?
+  emailError     String?
+  redeemedAt     DateTime?
+  redeemedEmail  String?
+  redeemedUserId String?
+  /// BUNDLE типу CHOICE_FREE: які безкоштовні курси обрав отримувач при активації.
+  redeemedFreeSlugs String[]           @default([])
+  /// Доступи видані повністю (Enrollment + SendPulse). NULL при REDEEMED → recon-cron добирає.
+  provisionedAt  DateTime?
+  provisionError String?
+  /// CONSULTATIONS: скільки консультацій із трьох уже використано (відмічає адмін).
+  consultationsUsed Int                @default(0)
+  adminNote      String?
+  locale         String                @default("uk")
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  events         GiftCertificateEvent[]
+
+  @@index([status])
+  @@index([paymentStatus])
+  @@index([buyerEmail])
+  @@index([recipientEmail])
+}
+
+model GiftCertificateEvent {
+  id            String          @id @default(cuid())
+  certificateId String
+  certificate   GiftCertificate @relation(fields: [certificateId], references: [id], onDelete: Cascade)
+  /// created | paid | email_sent | email_failed | recipient_changed | extended | redeemed |
+  /// provisioned | provision_failed | cancelled | restored | consultation_used | note
+  type          String
+  actor         String?
+  metadata      Json?
+  createdAt     DateTime        @default(now())
+
+  @@index([certificateId, createdAt])
+}
+
+enum GiftCertificateKind {
+  COURSES
+  BUNDLE
+  CONSULTATIONS
+}
+
+enum GiftCertificateStatus {
+  /// Створено, оплата ще не підтверджена.
+  PENDING
+  /// Оплачено, чекає активації.
+  ACTIVE
+  /// Активовано (доступ видано / консультації використано повністю).
+  REDEEMED
+  /// Скасовано адміном (повернення коштів, помилка).
+  CANCELLED
+}
+
+enum GiftDelivery {
+  /// Лист із сертифікатом одразу отримувачу.
+  TO_RECIPIENT
+  /// PDF покупцеві — вручає сам.
+  TO_BUYER
+}

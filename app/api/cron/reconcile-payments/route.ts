@@ -19,6 +19,7 @@
 /// Запускається раз на добу о 04:45 (`45 4 * * *` у vercel.json — Hobby-план дозволяє
 /// лише добові cron-и). Авторизація: `Authorization: Bearer ${CRON_SECRET}`.
 
+import { retryGiftProvisioning } from '@/lib/giftCertificates';
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { verifyBearer } from '@/lib/authTiming';
@@ -213,6 +214,17 @@ async function run(req: NextRequest) {
       console.error('❌ [recon] connector notify failed:', order.orderReference, e);
       connectorResults.push({ orderReference: order.orderReference, notified: false });
     }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // КРОК 2б — активовані подарункові сертифікати, де доступ не видано до кінця
+  // (SendPulse лежав у момент активації). Ідемпотентно, не валить решту кроків.
+  // ─────────────────────────────────────────────────────────────────────────
+  try {
+    const gift = await retryGiftProvisioning(MAX_BATCH);
+    if (gift.tried > 0) console.log(`[recon] gift provisioning: tried=${gift.tried} fixed=${gift.fixed}`);
+  } catch (e) {
+    console.error('❌ [recon] gift provisioning failed:', e);
   }
 
   // ─────────────────────────────────────────────────────────────────────────

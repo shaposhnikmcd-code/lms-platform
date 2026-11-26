@@ -1,3 +1,5 @@
+import { GIFT_ORDER_PREFIX } from '@/lib/giftCertificateRules';
+import { markGiftPaid, markGiftPaymentFailed, sendGiftEmails } from '@/lib/giftCertificates';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import type { YearlyProgramSubscriptionStatus } from '@prisma/client';
@@ -50,7 +52,7 @@ function getClientIp(req: NextRequest): string {
 /// Fluid Compute-ліміт 300с (реально callback працює секунди).
 export const maxDuration = 300;
 
-type CallbackKind = 'course' | 'bundle' | 'connector' | 'yearly' | 'monthly' | 'unknown';
+type CallbackKind = 'course' | 'bundle' | 'connector' | 'gift' | 'yearly' | 'monthly' | 'unknown';
 
 /// Статуси повернення коштів у WFP. `RefundInProcessing` — рефанд ініційований і вже
 /// незворотний з нашого боку, тому обробляємо так само як завершений: краще зупинити
@@ -81,6 +83,7 @@ function checkAmountMismatch(expected: number | null | undefined, raw: unknown):
 function detectKind(orderReference: string | undefined): CallbackKind {
   if (!orderReference) return 'unknown';
   if (orderReference.startsWith('connector_')) return 'connector';
+  if (orderReference.startsWith(GIFT_ORDER_PREFIX)) return 'gift';
   if (orderReference.startsWith('bundle_')) return 'bundle';
   const yp = isYearlyProgramOrderRef(orderReference);
   if (yp) return yp;
@@ -255,6 +258,47 @@ export async function POST(req: NextRequest) {
             }
           }
         }
+      } else if (kind === 'gift') {
+        // Подарунковий сертифікат: гроші живуть у `GiftCertificate` (Payment не пишеться),
+        // доступ до курсів покупець НЕ отримує — його отримає той, хто активує код.
+        // Тут лише фіксуємо оплату (атомарний claim) і шлемо листи з PDF.
+        const existing = await prisma.giftCertificate.findUnique({
+          where: { orderReference: orderReference! },
+          select: { paymentStatus: true, amount: true },
+        });
+        prevStatus = existing?.paymentStatus || null;
+        if (!existing) {
+          skipped = true;
+          skipReason = 'order_not_found';
+          errorMsg = `Gift certificate not found for ${orderReference} — оплату підтверджено, сертифіката в базі немає`;
+          actions.push(`skip:${skipReason}`);
+          console.error('🚨 Сертифікат: Approved по неіснуючому замовленню:', orderReference);
+        } else {
+          const amountCheck = checkAmountMismatch(existing.amount, body.amount);
+          const hold = amountCheck.mismatch
+            ? `⚠️ РОЗБІЖНІСТЬ СУМИ: сплачено ${amountCheck.callbackAmount} ₴ із ${existing.amount} ₴ — сертифікат НЕ активовано, розібратись вручну`
+            : null;
+          const paid = await markGiftPaid(orderReference!, hold);
+          if (paid.outcome === 'already') {
+            skipped = true;
+            skipReason = paid.prevStatus === 'REFUNDED' ? 'already_refunded' : 'already_paid';
+            actions.push(`skip:${skipReason}`);
+          } else if (paid.outcome === 'paid') {
+            if (hold) {
+              skipped = true;
+              skipReason = 'amount_mismatch';
+              errorMsg = `Amount mismatch: callback=${amountCheck.callbackAmount} ₴, certificate=${existing.amount} ₴ — оплату зафіксовано, сертифікат НЕ активовано`;
+              actions.push('gift:paid', `amount-mismatch:${amountCheck.callbackAmount}!=${existing.amount}`);
+              console.error('🚨 Сертифікат: сума callback-у не збігається:', orderReference, errorMsg);
+            } else {
+              actions.push('gift:paid');
+              // AWAIT, як і в нотифікації Конектора: serverless-інстанс може завершитись
+              // одразу після відповіді WFP, і лист із сертифікатом не піде. Не кидає.
+              const mail = await sendGiftEmails(paid.certificate);
+              actions.push(mail.ok ? 'gift:emails_sent' : 'gift:emails_failed');
+            }
+          }
+        }
       } else if (kind === 'yearly' || kind === 'monthly') {
         const result = await handleYearlyProgramCallback({
           orderReference: orderReference!,
@@ -418,6 +462,17 @@ export async function POST(req: NextRequest) {
             : `Connector order not found for ${orderReference}`;
           actions.push(`skip:${skipReason}`);
           if (settled) console.warn('⚠️ Запізнілий Declined по завершеному замовленню конектора:', orderReference);
+        }
+      } else if (kind === 'gift') {
+        // PAID/REFUNDED сертифікат запізнілий Declined не чіпає (`markGiftPaymentFailed`
+        // міняє лише PENDING) і повертає зайняте використання промокоду в ліміт.
+        const failed = await markGiftPaymentFailed(orderReference!);
+        if (failed) {
+          actions.push('gift:failed');
+        } else {
+          skipped = true;
+          skipReason = 'late_declined_or_not_found';
+          actions.push(`skip:${skipReason}`);
         }
       } else if (kind === 'monthly') {
         // Для MONTHLY Declined/Expired йдемо через спеціальний handler який знає
@@ -979,6 +1034,17 @@ async function handleRefundCallback(args: {
 
   // Конектор живе в окремій таблиці ConnectorOrder зі своїм ручним флоу в адмінці —
   // автоматом статус не перебиваємо, лишаємо слід у логу callback-ів.
+  // Подарунковий сертифікат — так само вручну: адмін скасовує його в розділі сертифікатів
+  // (якщо його вже активовано, рішення про доступ приймає людина, не автомат).
+  if (args.kind === 'gift') {
+    return {
+      prevStatus: null,
+      skipped: true,
+      skipReason: 'refund_gift_manual',
+      errorMsg: `Refund (${args.transactionStatus}) для подарункового сертифіката ${args.orderReference} — скасувати вручну в адмінці`,
+      actions: [...actions, 'skip:refund_gift_manual'],
+    };
+  }
   if (args.kind === 'connector') {
     return {
       prevStatus: null,

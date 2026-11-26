@@ -1023,6 +1023,21 @@ export default function CoursePurchaseDialog({
                 ),
               })}
             </p>
+            {(isRegularCoursePurchase || isBundlePurchase) && (
+              <p className="mt-1.5 text-center text-[11.5px] leading-snug text-gray-500">
+                {t.rich('giftLink', {
+                  link: (chunks) => (
+                    <Link
+                      href={isBundlePurchase ? `/gift?bundle=${encodeURIComponent(courseId.slice('bundle_'.length))}` : `/gift?course=${encodeURIComponent(courseId)}`}
+                      prefetch={false}
+                      className="text-[#1C3A2E] underline underline-offset-2 hover:text-[#D4A843]"
+                    >
+                      {chunks}
+                    </Link>
+                  ),
+                })}
+              </p>
+            )}
           </div>
         </div>
       </div>

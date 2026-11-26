@@ -1,3 +1,4 @@
+import { GIFT_ORDER_PREFIX } from '@/lib/giftCertificateRules';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getServerSession } from 'next-auth';
@@ -142,7 +143,12 @@ export async function POST(req: NextRequest) {
     const domain = host ? `${proto}://${host}` : (process.env.NEXTAUTH_URL || 'http://localhost:3000');
     const merchantDomain = creds.merchantDomainName;
 
-    const isConnector = orderReference.startsWith('connector_');
+    /// «Замовлення з готовою сумою»: Конектор/«Поліграфія» (`ConnectorOrder`) і подарункові
+    /// сертифікати (`GiftCertificate`). Для них цей роут НЕ створює користувача й Payment,
+    /// не застосовує промокод і не перебиває суму адмін-тестом — усе це вже зроблено там,
+    /// де замовлення створювалось, і зашито в його `amount`.
+    const isConnector =
+      orderReference.startsWith('connector_') || orderReference.startsWith(GIFT_ORDER_PREFIX);
     const yearlyKind = isYearlyProgramOrderRef(orderReference);
 
     // Renew-посилання «Оплатити наступний модуль». Токен приходить httpOnly-cookie, яку

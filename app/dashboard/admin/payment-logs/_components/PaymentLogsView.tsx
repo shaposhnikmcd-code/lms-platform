@@ -55,7 +55,7 @@ export interface PaymentLogsData {
   approvedCount: number;
   skippedCount: number;
   invalidSigCount: number;
-  kind: 'all' | 'course' | 'bundle' | 'yearly' | 'monthly' | 'connector' | 'unknown';
+  kind: 'all' | 'course' | 'bundle' | 'yearly' | 'monthly' | 'connector' | 'gift' | 'unknown';
   page: number;
   totalPages: number;
   pageSize: number;
@@ -70,6 +70,7 @@ const KIND_TABS: { value: PaymentLogsData['kind']; label: string }[] = [
   { value: 'yearly',    label: 'Річна' },
   { value: 'monthly',   label: 'Місячна' },
   { value: 'connector', label: 'Конектор' },
+  { value: 'gift',      label: 'Сертифікати' },
   { value: 'unknown',   label: 'Невідомо' },
 ];
 
@@ -594,6 +595,7 @@ function kindPillClasses(kind: string, dark: boolean): string {
     case 'yearly':
     case 'monthly':   return dark ? 'bg-amber-500/15 text-amber-300 border-amber-500/20'    : 'bg-amber-500/10 text-amber-800 border-amber-500/25';
     case 'connector': return dark ? 'bg-orange-500/15 text-orange-300 border-orange-500/20' : 'bg-orange-500/10 text-orange-800 border-orange-500/25';
+    case 'gift':      return dark ? 'bg-rose-500/15 text-rose-300 border-rose-500/20'       : 'bg-rose-500/10 text-rose-800 border-rose-500/25';
     default:          return dark ? 'bg-slate-500/20 text-slate-400 border-slate-500/20'    : 'bg-stone-200/70 text-stone-600 border-stone-300/70';
   }
 }
@@ -608,6 +610,7 @@ function TypePill({ kind, theme }: { kind: string; theme: Theme }) {
     yearly:    { label: 'Річна програма', dark: 'bg-amber-500/15 text-amber-300 border-amber-500/20',      light: 'bg-amber-500/10 text-amber-800 border-amber-500/25' },
     monthly:   { label: 'Річна програма', dark: 'bg-amber-500/15 text-amber-300 border-amber-500/20',      light: 'bg-amber-500/10 text-amber-800 border-amber-500/25' },
     connector: { label: 'Гра',            dark: 'bg-orange-500/15 text-orange-300 border-orange-500/20',   light: 'bg-orange-500/10 text-orange-800 border-orange-500/25' },
+    gift:      { label: 'Сертифікат',     dark: 'bg-rose-500/15 text-rose-300 border-rose-500/20',         light: 'bg-rose-500/10 text-rose-800 border-rose-500/25' },
     unknown:   { label: '?',              dark: 'bg-slate-500/20 text-slate-400 border-slate-500/20',      light: 'bg-stone-200/70 text-stone-600 border-stone-300/70' },
   };
   const m = map[kind] ?? map.unknown;

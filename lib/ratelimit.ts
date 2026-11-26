@@ -64,6 +64,12 @@ export const limiters = {
   resetPassword: makeLimiter(10, '10 m', 'reset-password'),
   /// Публічна верифікація сертифіката. 60 / 5 хв / IP — защищає від перебору токенів.
   certVerify: makeLimiter(60, '5 m', 'cert-verify'),
+  /// Ціна подарункового сертифіката (сторінка /gift перераховує її на кожну зміну вибору).
+  /// Ціни публічні, тому бюджет щедрий: 120 / 5 хв / IP.
+  giftQuote: makeLimiter(120, '5 m', 'gift-quote'),
+  /// Чутливі перевірки сертифікатів: промокод, «чи має вже людина з цією поштою курс»,
+  /// активація. 30 / 5 хв / IP — вистачає на заповнення форми, заважає перебору.
+  giftCheck: makeLimiter(30, '5 m', 'gift-check'),
 };
 
 /// Отримати реальний IP з заголовків. Vercel/Cloudflare/Nginx — x-forwarded-for.

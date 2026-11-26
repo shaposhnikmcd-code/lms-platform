@@ -92,6 +92,30 @@ export async function computeExpectedSlugs(
   return [];
 }
 
+/// Подія SendPulse «оплата курсу з сайту»: реєструє студента на курс `slug` і шле йому
+/// доступи. Єдине місце, де складається тіло цієї події — його викликають і звичайна
+/// оплата (`provisionPayment`), і активація подарункового сертифіката.
+/// Кидає, якщо URL не заданий (`sendpulse_env_missing`) або SendPulse відповів не 2xx.
+export async function sendCourseAccessEvent(args: { email: string; slug: string; price: number }): Promise<void> {
+  const spEventUrl = process.env.SENDPULSE_EVENT_URL;
+  if (!spEventUrl) throw new Error('sendpulse_env_missing');
+  const res = await fetch(spEventUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: args.email,
+      phone: '',
+      product_name: args.slug,
+      product_id: 0,
+      product_price: args.price,
+      order_date: new Date().toISOString().split('T')[0],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+}
+
 /// Виконує best-effort частину callback-флоу: enrollment-и + SendPulse events.
 /// Викликати ТІЛЬКИ після того як Payment.status вже став PAID (атомарний flip).
 ///
@@ -168,21 +192,7 @@ export async function provisionPayment(
   } else {
     for (const slug of slugs) {
       try {
-        const res = await fetch(spEventUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: user.email,
-            phone: '',
-            product_name: slug,
-            product_id: 0,
-            product_price: Number(payment.amount),
-            order_date: new Date().toISOString().split('T')[0],
-          }),
-        });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
+        await sendCourseAccessEvent({ email: user.email, slug, price: Number(payment.amount) });
         result.sendpulseSent.push(slug);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);

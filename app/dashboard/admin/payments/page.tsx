@@ -1,5 +1,6 @@
 import { orderItemsAdminLabel, isPlainConnectorOrder } from '@/lib/printOrderItems';
 import prisma from '@/lib/prisma';
+import { giftAdminLabel } from '@/lib/giftCertificateRules';
 import PaymentsView, { type Row } from './_components/PaymentsView';
 import { pluralModules } from '@/lib/yearlyProgramModules';
 
@@ -11,7 +12,7 @@ const MAX_ROWS = 500;
 const CONNECTOR_STANDARD_PRICE = 1099;
 
 export default async function AdminPayments() {
-  const [payments, connectorOrders, courseOverrides] = await Promise.all([
+  const [payments, connectorOrders, courseOverrides, giftCertificates] = await Promise.all([
     prisma.payment.findMany({
       orderBy: { createdAt: 'desc' },
       take: MAX_ROWS,
@@ -52,6 +53,16 @@ export default async function AdminPayments() {
       },
     }),
     prisma.coursePriceOverride.findMany({ select: { slug: true, price: true } }),
+    // Подарункові сертифікати: гроші живуть у GiftCertificate (рядка Payment немає).
+    prisma.giftCertificate.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: MAX_ROWS,
+      select: {
+        id: true, createdAt: true, code: true, kind: true, title: true, amount: true, basePrice: true,
+        paymentStatus: true, status: true, orderReference: true, buyerName: true, buyerEmail: true,
+        buyerPhone: true, provisionedAt: true, provisionError: true, adminNote: true,
+      },
+    }),
   ]);
 
   const overrideBySlug = new Map<string, number | null>();
@@ -172,7 +183,39 @@ export default async function AdminPayments() {
         : null,
   }));
 
-  const rows: Row[] = [...courseRows, ...connectorRows].sort(
+  const giftRows: Row[] = giftCertificates.map((g) => {
+    // «Доступ» для сертифіката має сенс лише після активації (тоді видаються курси) і коли
+    // оплату зафіксовано, а сертифікат затримано через розбіжність суми.
+    let provisioning: Row['provisioning'] = null;
+    let provisionNote: string | null = null;
+    if (g.paymentStatus === 'PAID' && g.status === 'PENDING') {
+      provisioning = 'error';
+      provisionNote = g.adminNote || 'Оплату зафіксовано, сертифікат не активовано';
+    } else if (g.paymentStatus === 'PAID' && g.status === 'REDEEMED' && g.kind !== 'CONSULTATIONS') {
+      provisioning = g.provisionedAt ? 'ok' : g.provisionError ? 'error' : 'pending';
+      provisionNote = g.provisionedAt ? null : g.provisionError?.slice(0, 400) || 'Доступ за сертифікатом ще видається';
+    }
+    return {
+      id: `gift_${g.id}`,
+      source: 'gift' as const,
+      saleSource: 'UIMP' as const,
+      createdAt: g.createdAt.toISOString(),
+      clientName: g.buyerName,
+      clientEmail: g.buyerEmail,
+      clientPhone: g.buyerPhone || null,
+      productLabel: giftAdminLabel(g),
+      amount: g.amount,
+      // Тестовий 1 ₴ адміна знижкою не позначаємо (як і в курсів).
+      basePrice: g.amount > 2 ? g.basePrice : null,
+      status: g.paymentStatus,
+      orderReference: g.orderReference,
+      giftCode: g.code,
+      provisioning,
+      provisionNote,
+    };
+  });
+
+  const rows: Row[] = [...courseRows, ...connectorRows, ...giftRows].sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
 

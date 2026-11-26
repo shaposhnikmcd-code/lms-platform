@@ -11,6 +11,7 @@ import { MILITARY_PSYCHOLOGY_COURSE } from "./military-psychology/config";
 import { EMOTIONAL_INTELLIGENCE_COURSE } from "./emotional-intelligence/config";
 import { getCurrency } from "@/lib/currency";
 import CourseCard from "./_components/CourseCard";
+import GiftStrip from "@/components/GiftStrip";
 import BundleCard from "./_components/BundleCard";
 import BundleRowSync from "./_components/BundleRowSync";
 import prisma from "@/lib/prisma";
@@ -163,6 +164,8 @@ export default async function CoursesPage({ params }: { params: Promise<{ locale
           </div>
         </div>
       </section>
+
+      <GiftStrip variant="courses" />
 
       <section className="py-10 sm:py-14 px-4 sm:px-8 md:px-12">
         <div style={{ maxWidth: 860, margin: '0 auto' }}>

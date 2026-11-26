@@ -1,0 +1,593 @@
+'use client';
+
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { HiOutlineChevronDown, HiOutlineChevronRight, HiOutlineArrowDownTray } from 'react-icons/hi2';
+import { useAdminTheme, type Theme } from '../../_components/adminTheme';
+import { AdminShell, AdminPanel } from '../../_components/AdminShell';
+import {
+  GIFT_STATUS_LABEL,
+  GIFT_KIND_LABEL,
+  GIFT_CONSULTATIONS_COUNT,
+  giftDisplayStatus,
+  formatGiftDate,
+  monthsWord,
+  normalizeGiftCode,
+  type GiftDisplayStatus,
+  type GiftKind,
+} from '@/lib/giftCertificateRules';
+
+/// Облік подарункових сертифікатів: хто купив, кому, статус, активація й використання.
+/// Усі дії йдуть через `POST /api/admin/gift-certificates` і повертають свіжий список.
+/// Пошук за кодом вгорі — це й «перевірка справжності»: є такий код чи ні і в якому він стані.
+
+interface GiftEvent {
+  id: string;
+  type: string;
+  actor: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+interface Gift {
+  id: string;
+  code: string;
+  orderReference: string;
+  kind: GiftKind;
+  title: string;
+  courseTitles: string[];
+  amount: number;
+  basePrice: number;
+  promoCode: string | null;
+  paymentStatus: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED';
+  status: 'PENDING' | 'ACTIVE' | 'REDEEMED' | 'CANCELLED';
+  buyerName: string;
+  buyerEmail: string;
+  buyerPhone: string | null;
+  delivery: 'TO_RECIPIENT' | 'TO_BUYER';
+  recipientName: string | null;
+  recipientEmail: string | null;
+  message: string | null;
+  validMonths: number;
+  paidAt: string | null;
+  expiresAt: string | null;
+  emailSentAt: string | null;
+  emailError: string | null;
+  redeemedAt: string | null;
+  redeemedEmail: string | null;
+  redeemedFreeTitles: string[];
+  provisionedAt: string | null;
+  provisionError: string | null;
+  consultationsUsed: number;
+  adminNote: string | null;
+  createdAt: string;
+  events: GiftEvent[];
+}
+
+interface Payload {
+  certificates: Gift[];
+  settings: { validityMonths: number; consultationsPrice: number };
+}
+
+const STATUS_FILTERS: { value: 'ALL' | GiftDisplayStatus; label: string }[] = [
+  { value: 'ALL', label: 'Усі' },
+  { value: 'ACTIVE', label: 'Дійсні' },
+  { value: 'REDEEMED', label: 'Використані' },
+  { value: 'EXPIRED', label: 'Строк минув' },
+  { value: 'PENDING', label: 'Не оплачені' },
+  { value: 'CANCELLED', label: 'Скасовані' },
+];
+
+const EVENT_LABEL: Record<string, string> = {
+  created: 'Створено',
+  paid: 'Оплачено',
+  email_sent: 'Лист надіслано',
+  email_failed: 'Лист НЕ надіслано',
+  recipient_changed: 'Змінено пошту отримувача',
+  extended: 'Строк продовжено',
+  redeemed: 'Активовано',
+  provisioned: 'Доступ видано',
+  provision_failed: 'Доступ видано не повністю',
+  cancelled: 'Скасовано',
+  restored: 'Відновлено',
+  consultation_used: 'Відмічено консультації',
+  note: 'Примітка',
+};
+
+function statusTone(s: GiftDisplayStatus, dark: boolean): string {
+  const map: Record<GiftDisplayStatus, string> = {
+    ACTIVE: dark ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    REDEEMED: dark ? 'bg-sky-500/15 text-sky-200 border-sky-500/30' : 'bg-sky-50 text-sky-800 border-sky-200',
+    EXPIRED: dark ? 'bg-amber-500/15 text-amber-200 border-amber-500/30' : 'bg-amber-50 text-amber-800 border-amber-300',
+    PENDING: dark ? 'bg-white/[0.05] text-slate-300 border-white/[0.1]' : 'bg-stone-100 text-stone-600 border-stone-300/70',
+    CANCELLED: dark ? 'bg-rose-500/15 text-rose-200 border-rose-500/30' : 'bg-rose-50 text-rose-700 border-rose-200',
+  };
+  return map[s];
+}
+
+function fmtDateTime(iso: string | null): string {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+export default function GiftCertificatesView({ initialSearch = '' }: { initialSearch?: string }) {
+  const { theme, setTheme } = useAdminTheme();
+  const dark = theme === 'dark';
+
+  const [data, setData] = useState<Payload | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [filter, setFilter] = useState<'ALL' | GiftDisplayStatus>('ALL');
+  const [search, setSearch] = useState(initialSearch);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [monthsDraft, setMonthsDraft] = useState('');
+  const [priceDraft, setPriceDraft] = useState('');
+
+  const apply = useCallback((p: Payload) => {
+    setData(p);
+    setMonthsDraft(String(p.settings.validityMonths));
+    setPriceDraft(String(p.settings.consultationsPrice));
+  }, []);
+
+  useEffect(() => {
+    fetch('/api/admin/gift-certificates')
+      .then(async (r) => {
+        const d = (await r.json().catch(() => ({}))) as Payload & { error?: string };
+        if (!r.ok || !d.certificates) throw new Error(d.error ?? `Помилка ${r.status}`);
+        apply(d);
+      })
+      .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : 'Не вдалось завантажити'));
+  }, [apply]);
+
+  const act = useCallback(
+    async (body: Record<string, unknown>, okText: string): Promise<boolean> => {
+      setBusy(true);
+      setMsg(null);
+      try {
+        const res = await fetch('/api/admin/gift-certificates', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const d = (await res.json().catch(() => ({}))) as Payload & { error?: string };
+        if (!res.ok || !d.certificates) {
+          setMsg({ ok: false, text: d.error ?? `Помилка ${res.status}` });
+          return false;
+        }
+        apply(d);
+        setMsg({ ok: true, text: okText });
+        return true;
+      } catch {
+        setMsg({ ok: false, text: 'Не вдалось виконати — перевірте зʼєднання.' });
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [apply],
+  );
+
+  const rows = useMemo(() => {
+    if (!data) return [];
+    const q = search.trim().toLowerCase();
+    const asCode = normalizeGiftCode(search)?.toLowerCase() ?? null;
+    return data.certificates.filter((c) => {
+      const st = giftDisplayStatus(c);
+      if (filter !== 'ALL' && st !== filter) return false;
+      if (!q) return true;
+      if (asCode && c.code.toLowerCase() === asCode) return true;
+      const hay = `${c.code} ${c.buyerName} ${c.buyerEmail} ${c.recipientName ?? ''} ${c.recipientEmail ?? ''} ${c.redeemedEmail ?? ''} ${c.title}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [data, filter, search]);
+
+  const counts = useMemo(() => {
+    const c = { total: 0, active: 0, redeemed: 0, revenue: 0 };
+    for (const g of data?.certificates ?? []) {
+      if (g.paymentStatus !== 'PAID') continue;
+      c.total += 1;
+      c.revenue += g.amount;
+      const st = giftDisplayStatus(g);
+      if (st === 'ACTIVE') c.active += 1;
+      if (st === 'REDEEMED') c.redeemed += 1;
+    }
+    return c;
+  }, [data]);
+
+  const muted = dark ? 'text-slate-500' : 'text-stone-500';
+  const strong = dark ? 'text-slate-100' : 'text-stone-900';
+  const inputCls = `px-3 py-1.5 rounded-lg border text-[12px] outline-none transition-colors ${
+    dark
+      ? 'bg-white/[0.04] border-white/[0.08] text-slate-200 placeholder:text-slate-600 focus:border-amber-400/40'
+      : 'bg-white/80 border-stone-300/60 text-stone-800 placeholder:text-stone-400 focus:border-amber-600/50'
+  }`;
+  const labelCls = `block mb-1 text-[10px] uppercase tracking-[0.18em] font-medium ${muted}`;
+  const btn = `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[12px] font-medium transition-colors disabled:opacity-50 ${
+    dark ? 'bg-white/[0.04] border-white/[0.08] text-slate-200 hover:bg-white/[0.08]' : 'bg-white/80 border-stone-300/60 text-stone-700 hover:bg-stone-100'
+  }`;
+
+  const searchedCode = normalizeGiftCode(search);
+  const codeVerdict =
+    data && searchedCode
+      ? data.certificates.find((c) => c.code === searchedCode) ?? null
+      : undefined;
+
+  return (
+    <AdminShell
+      theme={theme}
+      setTheme={setTheme}
+      eyebrow="Admin · Подарункові сертифікати"
+      title="Подарункові сертифікати"
+      subtitle="Облік сертифікатів на курси, пакети й консультації: покупець, отримувач, статус, активація."
+      maxWidth="max-w-7xl"
+    >
+      {loadError ? (
+        <AdminPanel theme={theme} padding="p-6"><p className={dark ? 'text-rose-300' : 'text-rose-700'}>{loadError}</p></AdminPanel>
+      ) : !data ? (
+        <AdminPanel theme={theme} padding="p-6"><p className={`text-sm ${muted}`}>Завантаження…</p></AdminPanel>
+      ) : (
+        <>
+          {/* Налаштування */}
+          <AdminPanel theme={theme} padding="px-4 py-3" className="mb-5">
+            <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
+              <div>
+                <label className={labelCls}>Строк дії нових сертифікатів, міс.</label>
+                <div className="flex items-center gap-2">
+                  <input aria-label="Строк дії, місяців" inputMode="numeric" className={`${inputCls} w-20 tabular-nums`} value={monthsDraft}
+                    onChange={(e) => setMonthsDraft(e.target.value.replace(/[^\d]/g, ''))} />
+                  <button type="button" className={btn} disabled={busy || monthsDraft === String(data.settings.validityMonths) || !monthsDraft}
+                    onClick={() => act({ action: 'set_validity', months: Number(monthsDraft) }, 'Строк дії для нових сертифікатів збережено. Уже видані не змінились.')}>
+                    Зберегти
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className={labelCls}>Ціна сертифіката на 3 консультації, ₴</label>
+                <div className="flex items-center gap-2">
+                  <input aria-label="Ціна консультацій" inputMode="numeric" className={`${inputCls} w-24 tabular-nums`} value={priceDraft}
+                    onChange={(e) => setPriceDraft(e.target.value.replace(/[^\d]/g, ''))} />
+                  <button type="button" className={btn} disabled={busy || priceDraft === String(data.settings.consultationsPrice) || !priceDraft}
+                    onClick={() => act({ action: 'set_consultations_price', price: Number(priceDraft) }, 'Ціну збережено.')}>
+                    Зберегти
+                  </button>
+                </div>
+              </div>
+              <p className={`text-[11px] max-w-md ${muted}`}>
+                Зараз новий сертифікат діє {data.settings.validityMonths} {monthsWord(data.settings.validityMonths)} від дня оплати — це число показується і на сайті.
+                Зміна діє лише на сертифікати, куплені після неї.
+              </p>
+              <div className={`ml-auto text-[12px] tabular-nums ${muted}`}>
+                Оплачено: <b className={strong}>{counts.total}</b> · дійсних: <b className={strong}>{counts.active}</b> · використано: <b className={strong}>{counts.redeemed}</b> · на суму <b className={strong}>{counts.revenue.toLocaleString()} ₴</b>
+              </div>
+            </div>
+          </AdminPanel>
+
+          {msg && (
+            <p className={`mb-3 text-[13px] ${msg.ok ? (dark ? 'text-emerald-300' : 'text-emerald-700') : dark ? 'text-rose-300' : 'text-rose-700'}`}>{msg.text}</p>
+          )}
+
+          <AdminPanel theme={theme} padding="p-0">
+            <div className={`flex flex-wrap items-center gap-3 px-5 py-3 border-b ${dark ? 'border-white/[0.06] bg-black/20' : 'border-stone-300/40 bg-stone-50/60'}`}>
+              <input
+                aria-label="Пошук"
+                className={`${inputCls} w-80`}
+                placeholder="Код сертифіката, імʼя або пошта…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {STATUS_FILTERS.map((f) => (
+                  <button key={f.value} type="button" onClick={() => setFilter(f.value)}
+                    className={`px-2.5 py-1 rounded-md border text-[12px] font-medium transition-colors ${
+                      filter === f.value
+                        ? 'bg-amber-600 border-amber-600 text-white'
+                        : dark ? 'bg-white/[0.04] border-white/[0.08] text-slate-300 hover:bg-white/[0.08]' : 'bg-white/80 border-stone-300/60 text-stone-700 hover:bg-stone-100'
+                    }`}>
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <span className={`ml-auto text-[11px] uppercase tracking-[0.18em] ${muted}`}>Показано {rows.length} з {data.certificates.length}</span>
+            </div>
+
+            {/* Перевірка справжності за кодом */}
+            {codeVerdict !== undefined && (
+              <div className={`px-5 py-2.5 text-[13px] border-b ${dark ? 'border-white/[0.06]' : 'border-stone-300/40'} ${
+                codeVerdict && codeVerdict.paymentStatus === 'PAID'
+                  ? dark ? 'text-emerald-300' : 'text-emerald-700'
+                  : dark ? 'text-rose-300' : 'text-rose-700'
+              }`} data-code-verdict>
+                {codeVerdict === null
+                  ? `Сертифіката з кодом ${searchedCode} не існує.`
+                  : codeVerdict.paymentStatus !== 'PAID'
+                    ? `Код ${codeVerdict.code} створено, але НЕ оплачено — сертифікат недійсний.`
+                    : `Код ${codeVerdict.code} справжній. Стан: ${GIFT_STATUS_LABEL[giftDisplayStatus(codeVerdict)]}${codeVerdict.expiresAt ? `, діє до ${formatGiftDate(codeVerdict.expiresAt)}` : ''}.`}
+              </div>
+            )}
+
+            {rows.length === 0 ? (
+              <p className={`p-12 text-center text-sm ${muted}`}>{data.certificates.length === 0 ? 'Сертифікатів ще немає' : 'Нічого не знайдено'}</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-[13px]">
+                  <thead>
+                    <tr className={`text-left text-[10px] uppercase tracking-[0.18em] ${muted}`}>
+                      <th className="px-3 py-2.5 w-8" />
+                      <th className="px-3 py-2.5">Створено</th>
+                      <th className="px-3 py-2.5">Код</th>
+                      <th className="px-3 py-2.5">Що подаровано</th>
+                      <th className="px-3 py-2.5">Покупець</th>
+                      <th className="px-3 py-2.5">Отримувач</th>
+                      <th className="px-3 py-2.5 text-right">Сума</th>
+                      <th className="px-3 py-2.5">Статус</th>
+                      <th className="px-3 py-2.5">Діє до</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((g) => {
+                      const st = giftDisplayStatus(g);
+                      const open = openId === g.id;
+                      return (
+                        <Fragment key={g.id}>
+                          <tr
+                            className={`border-t cursor-pointer ${dark ? 'border-white/[0.05] hover:bg-white/[0.02]' : 'border-stone-200/70 hover:bg-stone-50/60'}`}
+                            onClick={() => setOpenId(open ? null : g.id)}
+                            data-gift-row={g.code}
+                          >
+                            <td className={`px-3 py-2.5 ${muted}`}>{open ? <HiOutlineChevronDown /> : <HiOutlineChevronRight />}</td>
+                            <td className={`px-3 py-2.5 tabular-nums whitespace-nowrap ${muted}`}>{formatGiftDate(g.createdAt)}</td>
+                            <td className={`px-3 py-2.5 font-mono text-[12px] whitespace-nowrap ${strong}`}>{g.code}</td>
+                            <td className="px-3 py-2.5 max-w-[260px]">
+                              <span className={`mr-1.5 text-[11px] ${muted}`}>{GIFT_KIND_LABEL[g.kind]}</span>
+                              <span className={strong} title={g.title}>{g.title.length > 60 ? `${g.title.slice(0, 58)}…` : g.title}</span>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className={strong}>{g.buyerName}</div>
+                              <div className={`text-[11px] ${muted}`}>{g.buyerEmail}</div>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {g.recipientEmail || g.recipientName ? (
+                                <>
+                                  <div className={strong}>{g.recipientName || '—'}</div>
+                                  <div className={`text-[11px] ${muted}`}>{g.recipientEmail || 'пошту не вказано'}</div>
+                                </>
+                              ) : (
+                                <span className={`text-[12px] ${muted}`}>вручає покупець</span>
+                              )}
+                            </td>
+                            <td className={`px-3 py-2.5 text-right tabular-nums whitespace-nowrap ${strong}`}>
+                              {g.amount.toLocaleString()} ₴
+                              {g.promoCode && <div className={`text-[10px] ${dark ? 'text-amber-300' : 'text-amber-700'}`}>промо {g.promoCode}</div>}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${statusTone(st, dark)}`}>{GIFT_STATUS_LABEL[st]}</span>
+                              {g.kind === 'CONSULTATIONS' && g.paymentStatus === 'PAID' && (
+                                <div className={`mt-1 text-[10px] ${muted}`}>консультацій: {g.consultationsUsed} з {GIFT_CONSULTATIONS_COUNT}</div>
+                              )}
+                              {g.status === 'REDEEMED' && g.kind !== 'CONSULTATIONS' && !g.provisionedAt && (
+                                <div className={`mt-1 text-[10px] ${dark ? 'text-rose-300' : 'text-rose-700'}`}>доступ видано не повністю</div>
+                              )}
+                              {g.paymentStatus === 'PAID' && g.status === 'PENDING' && (
+                                <div className={`mt-1 text-[10px] ${dark ? 'text-rose-300' : 'text-rose-700'}`}>оплачено, не активовано</div>
+                              )}
+                            </td>
+                            <td className={`px-3 py-2.5 tabular-nums whitespace-nowrap ${muted}`}>{formatGiftDate(g.expiresAt)}</td>
+                          </tr>
+                          {open && (
+                            <tr className={dark ? 'bg-black/20' : 'bg-stone-50/70'}>
+                              <td colSpan={9} className="px-5 py-4">
+                                <Details g={g} theme={theme} busy={busy} act={act} btn={btn} inputCls={inputCls} labelCls={labelCls} />
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </AdminPanel>
+        </>
+      )}
+    </AdminShell>
+  );
+}
+
+function Details({
+  g, theme, busy, act, btn, inputCls, labelCls,
+}: {
+  g: Gift;
+  theme: Theme;
+  busy: boolean;
+  act: (body: Record<string, unknown>, okText: string) => Promise<boolean>;
+  btn: string;
+  inputCls: string;
+  labelCls: string;
+}) {
+  const dark = theme === 'dark';
+  const muted = dark ? 'text-slate-500' : 'text-stone-500';
+  const strong = dark ? 'text-slate-100' : 'text-stone-900';
+  const st = giftDisplayStatus(g);
+  const paid = g.paymentStatus === 'PAID';
+  const live = paid && (st === 'ACTIVE' || st === 'EXPIRED');
+
+  const [recipientEmail, setRecipientEmail] = useState(g.recipientEmail ?? '');
+  const [recipientName, setRecipientName] = useState(g.recipientName ?? '');
+  const [extendMonths, setExtendMonths] = useState('3');
+  const [redeemEmail, setRedeemEmail] = useState(g.recipientEmail ?? '');
+  const [note, setNote] = useState(g.adminNote ?? '');
+
+  const danger = 'inline-flex items-center px-3 py-1.5 rounded-lg border text-[12px] font-medium transition-colors disabled:opacity-50 bg-rose-600 border-rose-600 text-white hover:bg-rose-700';
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1fr_1fr_300px]">
+      {/* Що це за сертифікат */}
+      <div className="space-y-2 text-[13px]">
+        <p className={labelCls}>Сертифікат</p>
+        {g.courseTitles.length > 1 ? (
+          <ul className={`list-disc pl-5 ${strong}`}>{g.courseTitles.map((t) => <li key={t}>{t}</li>)}</ul>
+        ) : (
+          <p className={strong}>{g.title}</p>
+        )}
+        <p className={muted}>
+          Оплата: {paid ? `оплачено ${fmtDateTime(g.paidAt)}` : g.paymentStatus === 'FAILED' ? 'не пройшла' : 'не оплачено'} · {g.amount.toLocaleString()} ₴
+          {g.basePrice !== g.amount ? ` (без знижки ${g.basePrice.toLocaleString()} ₴)` : ''}
+        </p>
+        <p className={muted}>Замовлення: <span className="font-mono text-[11px]">{g.orderReference}</span></p>
+        <p className={muted}>Строк: {g.validMonths} {monthsWord(g.validMonths)}{g.expiresAt ? `, діє до ${formatGiftDate(g.expiresAt)}` : ''}</p>
+        <p className={muted}>
+          Вручення: {g.delivery === 'TO_RECIPIENT' ? 'лист отримувачу' : 'PDF покупцеві'} ·{' '}
+          {g.emailSentAt ? `лист надіслано ${fmtDateTime(g.emailSentAt)}` : paid ? 'лист ще не надіслано' : 'лист піде після оплати'}
+        </p>
+        {g.emailError && <p className={dark ? 'text-rose-300' : 'text-rose-700'}>Помилка листа: {g.emailError}</p>}
+        {g.message && <p className={`italic ${muted}`}>Побажання: «{g.message}»</p>}
+        {g.buyerPhone && <p className={muted}>Телефон покупця: {g.buyerPhone}</p>}
+        {g.redeemedAt && (
+          <p className={strong}>
+            {g.kind === 'CONSULTATIONS' ? 'Використано повністю' : 'Активовано'} {fmtDateTime(g.redeemedAt)}
+            {g.redeemedEmail ? ` · доступ на ${g.redeemedEmail}` : ''}
+          </p>
+        )}
+        {g.redeemedFreeTitles.length > 0 && <p className={muted}>Обрані безкоштовні: {g.redeemedFreeTitles.join(', ')}</p>}
+        {g.provisionError && <p className={dark ? 'text-rose-300' : 'text-rose-700'}>Видача доступу: {g.provisionError}</p>}
+        {paid && g.status !== 'PENDING' && g.status !== 'CANCELLED' && (
+          <a href={`/api/gift/${g.code}/pdf`} target="_blank" rel="noreferrer" className={`${btn} mt-1`}>
+            <HiOutlineArrowDownTray /> Відкрити PDF
+          </a>
+        )}
+      </div>
+
+      {/* Дії */}
+      <div className="space-y-4 text-[13px]">
+        <p className={labelCls}>Дії</p>
+
+        {paid && g.status === 'PENDING' && (
+          <div>
+            <p className={`mb-1.5 ${dark ? 'text-rose-300' : 'text-rose-700'}`}>Оплату зафіксовано, але сертифікат не активовано{g.adminNote ? `: ${g.adminNote}` : ''}.</p>
+            <button type="button" className={btn} disabled={busy} onClick={() => act({ action: 'mark_paid', id: g.id }, 'Сертифікат активовано, листи надіслано.')}>
+              Активувати сертифікат і надіслати листи
+            </button>
+          </div>
+        )}
+        {!paid && g.status !== 'CANCELLED' && (
+          <div>
+            <button type="button" className={btn} disabled={busy}
+              onClick={() => { if (window.confirm('Позначити оплаченим? Робіть це лише якщо гроші точно надійшли (видно в кабінеті WayForPay).')) act({ action: 'mark_paid', id: g.id }, 'Позначено оплаченим, листи надіслано.'); }}>
+              Гроші надійшли — позначити оплаченим
+            </button>
+          </div>
+        )}
+
+        {live && g.kind !== 'CONSULTATIONS' && (
+          <div>
+            <label className={labelCls}>Пошта отримувача</label>
+            <div className="flex flex-wrap gap-2">
+              <input aria-label="Імʼя отримувача" className={`${inputCls} w-40`} placeholder="Імʼя" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} />
+              <input aria-label="Пошта отримувача" className={`${inputCls} w-56`} placeholder="email@example.com" value={recipientEmail} onChange={(e) => setRecipientEmail(e.target.value)} />
+              <button type="button" className={btn} disabled={busy || !recipientEmail.trim()}
+                onClick={() => act({ action: 'change_recipient', id: g.id, email: recipientEmail, name: recipientName, resend: true }, 'Пошту отримувача змінено, сертифікат надіслано на нову адресу.')}>
+                Змінити і надіслати
+              </button>
+            </div>
+          </div>
+        )}
+        {paid && g.kind === 'CONSULTATIONS' && g.status !== 'CANCELLED' && g.status !== 'PENDING' && (
+          <div>
+            <label className={labelCls}>Використано консультацій</label>
+            <div className="flex gap-1.5">
+              {Array.from({ length: GIFT_CONSULTATIONS_COUNT + 1 }, (_, n) => (
+                <button key={n} type="button" disabled={busy}
+                  onClick={() => act({ action: 'consultation_used', id: g.id, used: n }, `Відмічено: ${n} з ${GIFT_CONSULTATIONS_COUNT}.`)}
+                  className={`w-9 h-8 rounded-lg border text-[13px] font-semibold tabular-nums transition-colors ${
+                    g.consultationsUsed === n ? 'bg-amber-600 border-amber-600 text-white' : btn
+                  }`}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {paid && g.status !== 'CANCELLED' && g.status !== 'PENDING' && (
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={btn} disabled={busy} onClick={() => act({ action: 'resend', id: g.id, target: 'buyer' }, 'Лист покупцеві надіслано.')}>
+              Надіслати покупцеві ще раз
+            </button>
+            {g.recipientEmail && g.delivery === 'TO_RECIPIENT' && (
+              <button type="button" className={btn} disabled={busy} onClick={() => act({ action: 'resend', id: g.id, target: 'recipient' }, 'Лист отримувачу надіслано.')}>
+                Надіслати отримувачу ще раз
+              </button>
+            )}
+          </div>
+        )}
+
+        {live && (
+          <div>
+            <label className={labelCls}>Продовжити строк дії</label>
+            <div className="flex items-center gap-2">
+              <input aria-label="Місяців" inputMode="numeric" className={`${inputCls} w-16 tabular-nums`} value={extendMonths} onChange={(e) => setExtendMonths(e.target.value.replace(/[^\d]/g, ''))} />
+              <span className={muted}>міс.</span>
+              <button type="button" className={btn} disabled={busy || !extendMonths} onClick={() => act({ action: 'extend', id: g.id, months: Number(extendMonths) }, 'Строк дії продовжено.')}>
+                Продовжити
+              </button>
+            </div>
+          </div>
+        )}
+
+        {st === 'ACTIVE' && g.kind !== 'CONSULTATIONS' && (
+          <div>
+            <label className={labelCls}>Активувати за людину</label>
+            <div className="flex flex-wrap gap-2">
+              <input aria-label="Пошта для доступу" className={`${inputCls} w-56`} placeholder="пошта, на яку відкрити доступ" value={redeemEmail} onChange={(e) => setRedeemEmail(e.target.value)} />
+              <button type="button" className={btn} disabled={busy || !redeemEmail.trim()}
+                onClick={() => { if (window.confirm(`Активувати сертифікат і відкрити доступ на ${redeemEmail}? Скасувати це не можна.`)) act({ action: 'redeem_manual', id: g.id, email: redeemEmail }, 'Сертифікат активовано, доступ відкрито.'); }}>
+                Активувати
+              </button>
+            </div>
+          </div>
+        )}
+
+        {g.status === 'REDEEMED' && g.kind !== 'CONSULTATIONS' && (
+          <button type="button" className={btn} disabled={busy} onClick={() => act({ action: 'reprovision', id: g.id }, 'Доступ видано ще раз.')}>
+            Видати доступ ще раз
+          </button>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          {g.status === 'CANCELLED' ? (
+            <button type="button" className={btn} disabled={busy} onClick={() => act({ action: 'restore', id: g.id }, 'Сертифікат відновлено.')}>Відновити</button>
+          ) : (
+            <button type="button" className={danger} disabled={busy}
+              onClick={() => { if (window.confirm('Скасувати сертифікат? Активувати його стане неможливо. Гроші це не повертає — повернення робиться окремо у WayForPay.')) act({ action: 'cancel', id: g.id }, 'Сертифікат скасовано.'); }}>
+              Скасувати сертифікат
+            </button>
+          )}
+        </div>
+
+        <div>
+          <label className={labelCls}>Примітка адміна</label>
+          <div className="flex gap-2">
+            <input aria-label="Примітка" className={`${inputCls} flex-1`} value={note} onChange={(e) => setNote(e.target.value)} />
+            <button type="button" className={btn} disabled={busy || note === (g.adminNote ?? '')} onClick={() => act({ action: 'note', id: g.id, text: note }, 'Примітку збережено.')}>Зберегти</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Події */}
+      <div className="text-[12px]">
+        <p className={labelCls}>Події</p>
+        <ul className="space-y-1.5">
+          {g.events.map((e) => (
+            <li key={e.id}>
+              <span className={`tabular-nums ${muted}`}>{fmtDateTime(e.createdAt)}</span>{' '}
+              <span className={strong}>{EVENT_LABEL[e.type] ?? e.type}</span>
+              {e.actor && <span className={muted}> · {e.actor}</span>}
+            </li>
+          ))}
+          {g.events.length === 0 && <li className={muted}>—</li>}
+        </ul>
+      </div>
+    </div>
+  );
+}

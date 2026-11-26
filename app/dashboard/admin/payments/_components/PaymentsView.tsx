@@ -11,7 +11,7 @@ import DateRangeFilter, { isWithinDateRange } from '../../_components/DateRangeF
 
 export type Row = {
   id: string;
-  source: 'course' | 'bundle' | 'connector' | 'yearly';
+  source: 'course' | 'bundle' | 'connector' | 'yearly' | 'gift';
   /// Джерело продажу (UIMP | TETYANA). UIMP — не показується в UI, TETYANA — маркер-печатка біля імені.
   saleSource: SaleSource;
   createdAt: string;
@@ -30,6 +30,9 @@ export type Row = {
   basePrice: number | null;
   status: string;
   orderReference: string;
+  /// Код подарункового сертифіката (лише source = 'gift') — клік по рядку відкриває його в
+  /// розділі сертифікатів.
+  giftCode?: string;
   /// Стан видачі доступу після оплати (колонка «Доступ»):
   ///   'ok'      — enrollment-и створені і SendPulse-подія пішла (для Конектора — менеджерам
   ///               пішла нотифікація про оплату);
@@ -54,6 +57,7 @@ const TYPE_OPTIONS = [
   { value: 'bundle', label: 'Пакет' },
   { value: 'yearly', label: 'Річна програма' },
   { value: 'connector', label: 'Конектор' },
+  { value: 'gift', label: 'Сертифікат' },
 ];
 
 const STATUS_OPTIONS = [
@@ -124,6 +128,7 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
       bundle: 'Пакет',
       yearly: 'Річна програма',
       connector: 'Гра',
+      gift: 'Сертифікат',
     };
     const base = typeFilter === 'ALL' ? rows : rows.filter(r => r.source === typeFilter);
     const seen = new Map<string, Row['source']>();
@@ -210,7 +215,7 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
       setTheme={setTheme}
       eyebrow="Admin · Платежі"
       title="Платежі"
-      subtitle="Транзакції за курси, пакети та замовлення Конектора."
+      subtitle="Транзакції за курси, пакети, подарункові сертифікати та замовлення Конектора."
       maxWidth="max-w-7xl"
     >
       {/* KPI strip */}
@@ -401,7 +406,7 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
                   ) : (
                     paged.map(row => {
                       const date = new Date(row.createdAt);
-                      const isClickable = row.source === 'connector';
+                      const isClickable = row.source === 'connector' || (row.source === 'gift' && !!row.giftCode);
                       const isHighlighted = highlightRef === row.orderReference;
                       const isDiscounted =
                         row.status === 'PAID' &&
@@ -413,7 +418,7 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
                         <tr
                           key={row.id}
                           data-order-ref={row.orderReference}
-                          onClick={isClickable ? () => router.push(`/dashboard/manager?order=${encodeURIComponent(row.orderReference)}`) : undefined}
+                          onClick={isClickable ? () => router.push(row.source === 'gift' ? `/dashboard/admin/gift-certificates?q=${encodeURIComponent(row.giftCode ?? '')}` : `/dashboard/manager?order=${encodeURIComponent(row.orderReference)}`) : undefined}
                           className={`transition-colors ${
                             isHighlighted
                               ? dark
@@ -593,6 +598,7 @@ function TypePill({ source, theme }: { source: Row['source']; theme: Theme }) {
     connector: { label: 'Гра',            dark: 'bg-orange-500/15 text-orange-300 border-orange-500/20',   light: 'bg-orange-500/10 text-orange-800 border-orange-500/25' },
     course:    { label: 'Курс',           dark: 'bg-sky-500/15 text-sky-300 border-sky-500/20',             light: 'bg-sky-500/10 text-sky-800 border-sky-500/25' },
     yearly:    { label: 'Річна програма', dark: 'bg-amber-500/15 text-amber-300 border-amber-500/20',       light: 'bg-amber-500/10 text-amber-800 border-amber-500/25' },
+    gift:      { label: 'Сертифікат',     dark: 'bg-rose-500/15 text-rose-300 border-rose-500/20',         light: 'bg-rose-500/10 text-rose-800 border-rose-500/25' },
   }[source];
   return (
     <span className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-semibold border ${dark ? map.dark : map.light}`}>
@@ -625,6 +631,19 @@ function ProductCell({ row, theme }: { row: Row; theme: Theme }) {
         tone={{
           dark: 'bg-orange-500/10 text-orange-300 border-orange-500/20',
           light: 'bg-orange-500/10 text-orange-800 border-orange-500/25',
+        }}
+      />
+    );
+  }
+  if (row.source === 'gift') {
+    return (
+      <TruncatedPill
+        theme={theme}
+        label={row.productLabel}
+        icon="🎁"
+        tone={{
+          dark: 'bg-rose-500/10 text-rose-300 border-rose-500/20',
+          light: 'bg-rose-500/10 text-rose-800 border-rose-500/25',
         }}
       />
     );

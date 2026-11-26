@@ -1,4 +1,5 @@
 import Image from "next/image";
+import GiftStrip from '@/components/GiftStrip';
 import prisma from "@/lib/prisma";
 import { consultationsContent } from "./_content/uk";
 import { getTranslatedContent } from "@/lib/translate";
@@ -73,6 +74,8 @@ export default async function ConsultationsPage({ params }: { params: Promise<{ 
           </div>
         </div>
       </section>
+
+      <GiftStrip variant="consultations" />
 
       <div className="max-w-6xl mx-auto px-6 py-16 space-y-8">
         {specialists.map((s, i) => (

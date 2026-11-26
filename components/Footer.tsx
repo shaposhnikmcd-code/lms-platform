@@ -93,6 +93,7 @@ export default function Footer() {
             <Link href="/privacy" prefetch={false} className={linkClass}>{t('privacy')}</Link>
             <Link href="/terms" prefetch={false} className={linkClass}>{t('terms')}</Link>
             <Link href="/offer" prefetch={false} className={linkClass}>{t('offer')}</Link>
+            <Link href="/gift" prefetch={false} className={linkClass}>{t('gift')}</Link>
             <Link href="/accessibility" prefetch={false} className={linkClass}>{t('accessibility')}</Link>
           </div>
           <div className="flex flex-col gap-1.5">

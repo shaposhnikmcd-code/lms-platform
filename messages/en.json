@@ -88,6 +88,7 @@
     "offerShort": "Offer",
     "email": "Post Office",
     "techSupport": "Technical support",
+    "gift": "Gift certificates",
     "accessibility": "Accessibility",
     "allRightsReserved": "All rights reserved."
   },
@@ -295,6 +296,13 @@
     "accessDeniedDesc": "To watch this lesson you need to purchase the course",
     "videoUnavailable": "Video unavailable"
   },
+  "GiftStrip": {
+    "coursesTitle": "Gift certificate",
+    "coursesText": "Give someone close to you a course or a course bundle — the certificate arrives by email right after payment.",
+    "consultationsTitle": "Gift certificate for consultations",
+    "consultationsText": "Three consultations with a psychologist of the Institute — a gift for someone close to you.",
+    "cta": "Choose a gift"
+  },
   "PurchaseModal": {
     "buyAria": "Buy",
     "closeAria": "Close",
@@ -310,6 +318,7 @@
     "promoError": "Promo code check error",
     "loading": "Loading...",
     "btnPay": "Purchase course",
+    "giftLink": "🎁 Buying as a gift? <link>Get a gift certificate</link>",
     "offerConsent": "By clicking the payment button, you agree to the <link>public offer</link>",
     "btnPayModule": "Pay for the module",
     "moduleBoxTitle": "ONE MODULE PAYMENT",
