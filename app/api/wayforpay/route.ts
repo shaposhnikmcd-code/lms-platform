@@ -253,7 +253,12 @@ export async function POST(req: NextRequest) {
     ///
     /// Кілька модулів: ціна одного модуля × N. Для ADMIN/MANAGER тестова ціна масштабується
     /// так само — 1 ₴ × N, щоб callback і адмінка бачили «N модулів» на символічній сумі.
-    let finalAmount = (isAdmin ? adminTestPrice : promoFinalPrice) * modulesRequested;
+    ///
+    /// Конектор/«Поліграфія»: сума вже порахована в `ConnectorOrder.amount` (включно з
+    /// адмін-тестом 1 ₴ × кількість у `/api/connector`). Тут її НЕ перебиваємо на 1 ₴:
+    /// інакше WFP списав би 1 ₴ за замовлення на 4 одиниці, і callback підняв би
+    /// «розбіжність суми».
+    let finalAmount = (isAdmin && !isConnector ? adminTestPrice : promoFinalPrice) * modulesRequested;
     /// `PromoCode.id`, використання якого ми реально зайняли під цей платіж. Пишеться
     /// у `Payment.promoCodeId`, щоб Declined/Expired міг повернути його в ліміт.
     let claimedPromoId: string | null = null;
