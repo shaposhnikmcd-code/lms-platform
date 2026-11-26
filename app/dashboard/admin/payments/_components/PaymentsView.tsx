@@ -75,6 +75,8 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
   const [productFilter, setProductFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  /// Фільтр за точною сумою платежу — незалежно від типу й виду (запит Інституту 25.11.2026).
+  const [amountQuery, setAmountQuery] = useState<string>('');
   /// Період створення платежу (`YYYY-MM-DD`, TZ Києва). Порожнє поле = межі немає.
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
@@ -109,6 +111,7 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
     setProductFilter('ALL');
     setStatusFilter('ALL');
     setSearchQuery('');
+    setAmountQuery('');
     setDateFrom('');
     setDateTo('');
   }, [refFromUrl]);
@@ -138,7 +141,10 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
   }, [productOptions, productFilter]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
+  const amountDigits = amountQuery.replace(/[^\d]/g, '');
+  const amountFilter = amountDigits === '' ? null : Number(amountDigits);
   const filtered = useMemo(() => rows.filter(r => {
+    if (amountFilter !== null && r.amount !== amountFilter) return false;
     if (typeFilter !== 'ALL' && r.source !== typeFilter) return false;
     if (productFilter !== 'ALL' && r.productLabel !== productFilter) return false;
     if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
@@ -148,7 +154,7 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
       if (!haystack.includes(normalizedQuery)) return false;
     }
     return true;
-  }), [rows, typeFilter, productFilter, statusFilter, normalizedQuery, dateFrom, dateTo]);
+  }), [rows, typeFilter, productFilter, statusFilter, normalizedQuery, amountFilter, dateFrom, dateTo]);
 
   // Summary KPIs — рахуємо по ВСІХ рядках, не по фільтру, щоб була загальна картина.
   const totals = useMemo(() => {
@@ -163,10 +169,10 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
 
   const isFilterActive =
     typeFilter !== 'ALL' || productFilter !== 'ALL' || statusFilter !== 'ALL' || normalizedQuery.length > 0
-    || dateFrom !== '' || dateTo !== '';
+    || amountFilter !== null || dateFrom !== '' || dateTo !== '';
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  useEffect(() => { setPage(1); }, [typeFilter, productFilter, statusFilter, normalizedQuery, dateFrom, dateTo, pageSize]);
+  useEffect(() => { setPage(1); }, [typeFilter, productFilter, statusFilter, normalizedQuery, amountFilter, dateFrom, dateTo, pageSize]);
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
   const pageStart = (page - 1) * pageSize;
   const pageEnd = Math.min(pageStart + pageSize, filtered.length);
@@ -259,6 +265,36 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
                   </button>
                 )}
               </div>
+              <div className="relative">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={amountQuery}
+                  onChange={(e) => setAmountQuery(e.target.value.replace(/[^\d]/g, ''))}
+                  placeholder="Сума, ₴"
+                  aria-label="Фільтр за сумою платежу"
+                  title="Точна сума платежу — показує всі оплати на цю суму, незалежно від типу й виду"
+                  className={`w-28 text-[12px] tabular-nums rounded-lg px-3 py-1.5 outline-none transition-colors border ${
+                    dark
+                      ? 'bg-black/30 border-white/[0.08] text-slate-100 placeholder:text-slate-500 focus:border-amber-400/60 focus:ring-2 focus:ring-amber-400/20'
+                      : 'bg-white border-stone-300/70 text-stone-800 placeholder:text-stone-400 focus:border-amber-500/60 focus:ring-2 focus:ring-amber-500/20'
+                  }`}
+                />
+                {amountQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setAmountQuery('')}
+                    aria-label="Очистити суму"
+                    className={`absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors ${
+                      dark
+                        ? 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.08]'
+                        : 'text-stone-500 hover:text-stone-900 hover:bg-stone-200/70'
+                    }`}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
               <DateRangeFilter
                 theme={theme}
                 variant="toolbar"
@@ -270,7 +306,7 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
               <div className="flex items-center gap-4 ml-auto">
                 {isFilterActive && (
                   <button
-                    onClick={() => { setTypeFilter('ALL'); setProductFilter('ALL'); setStatusFilter('ALL'); setSearchQuery(''); setDateFrom(''); setDateTo(''); }}
+                    onClick={() => { setTypeFilter('ALL'); setProductFilter('ALL'); setStatusFilter('ALL'); setSearchQuery(''); setAmountQuery(''); setDateFrom(''); setDateTo(''); }}
                     className={`text-[11px] font-medium transition-colors shrink-0 ${
                       dark ? 'text-amber-300 hover:text-amber-200' : 'text-amber-800 hover:text-amber-900'
                     }`}

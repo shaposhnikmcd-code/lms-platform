@@ -1,5 +1,5 @@
 export const gamesContent = {
-  pageTitle: "Therapeutic Games",
+  pageTitle: "Printed Goods",
   gameTitle: "CONNECTOR",
   gameSubtitle: "A psychological game for couples",
   cards: [

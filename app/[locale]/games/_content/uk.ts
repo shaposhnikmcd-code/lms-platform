@@ -1,5 +1,5 @@
 export const gamesContent = {
-  pageTitle: "Терапевтичні ігри",
+  pageTitle: "Поліграфія",
   gameTitle: "КОНЕКТОР",
   gameSubtitle: "Психологічна гра для пар",
   cards: [
