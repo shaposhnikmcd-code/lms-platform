@@ -56,6 +56,7 @@ const content: GiftContent = {
   promoRejected: 'The promo code does not apply to your selection',
 
   summary: 'Your gift',
+  previewLabel: "This is how the certificate will look",
   summaryEmpty: 'Choose what to give',
   total: 'Total',
   pay: 'Pay for the certificate',

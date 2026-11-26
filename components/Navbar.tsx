@@ -50,6 +50,7 @@ export default function Navbar() {
     { href: "/yearly-program", label: t("yearly-program") },
     { href: "/consultations", label: t("consultations") },
     { href: "/games", label: t("games") },
+    { href: "/gift", label: t("gift"), prefetch: false },
     { href: "/news", label: t("news") },
     { href: "/contacts", label: t("contacts") },
     { href: "/charity", label: t("charity"), prefetch: false },

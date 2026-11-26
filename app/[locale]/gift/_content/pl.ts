@@ -56,6 +56,7 @@ const content: GiftContent = {
   promoRejected: 'Kod promocyjny nie obejmuje wybranych pozycji',
 
   summary: 'Twój prezent',
+  previewLabel: "Tak będzie wyglądał bon",
   summaryEmpty: 'Wybierz, co podarować',
   total: 'Do zapłaty',
   pay: 'Opłać bon',

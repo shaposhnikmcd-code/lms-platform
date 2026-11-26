@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useRouter } from '@/i18n/navigation';
 import type { GiftContent } from '../_content/uk';
-import { pluralForms, normalizeGiftCode, GIFT_MESSAGE_MAX, GIFT_NAME_MAX, type GiftKind } from '@/lib/giftCertificateRules';
+import { pluralForms, pluralUk, normalizeGiftCode, GIFT_MESSAGE_MAX, GIFT_NAME_MAX, type GiftKind } from '@/lib/giftCertificateRules';
 
 /// Сторінка купівлі подарункового сертифіката. Три кроки на одній сторінці: що подарувати →
 /// як вручити → дані покупця; праворуч — підсумок із ціною, яку рахує сервер
@@ -96,6 +96,16 @@ export default function GiftPurchaseClient({
     () => t.validity.replace('{months}', String(validityMonths)).replace('{monthsWord}', pluralForms(locale, validityMonths, t.monthsForms)),
     [t.validity, t.monthsForms, validityMonths, locale],
   );
+
+  // Що буде написано на сертифікаті — тими самими словами, що й у PDF (він українською
+  // для всіх мов сайту): один курс — його назва, кілька — «N онлайн-курсів Інституту».
+  const previewTitle = useMemo(() => {
+    if (kind === 'CONSULTATIONS') return '3 консультації з психологом';
+    if (kind === 'BUNDLE') return bundles.find((b) => b.slug === bundleSlug)?.title ?? '';
+    if (selected.length === 1) return courses.find((c) => c.slug === selected[0])?.title ?? '';
+    if (selected.length > 1) return `${selected.length} ${pluralUk(selected.length, 'онлайн-курс', 'онлайн-курси', 'онлайн-курсів')} Інституту`;
+    return '';
+  }, [kind, bundles, bundleSlug, courses, selected]);
 
   const toggleCourse = (slug: string) =>
     setSelected((prev) => (prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug]));
@@ -345,6 +355,27 @@ export default function GiftPurchaseClient({
         {/* Підсумок */}
         <aside className={`${card} lg:sticky lg:top-24`} data-gift-summary>
           <h2 className="text-lg font-bold mb-3" style={{ color: GREEN }}>{t.summary}</h2>
+          {hasSelection && previewTitle && (
+            <figure className="mb-4" data-gift-preview>
+              <div
+                lang="uk"
+                className="relative flex flex-col items-center justify-center rounded-lg px-4 py-5 text-center"
+                style={{ aspectRatio: '1.414 / 1', background: '#12281F', boxShadow: 'inset 0 0 0 5px #12281F, inset 0 0 0 6px #D4A843' }}
+              >
+                <span className="text-[8px] font-semibold tracking-[0.3em]" style={{ color: '#D4A843' }}>UIMP</span>
+                <span className="mt-1.5 text-[17px] leading-tight" style={{ color: '#F5EBD6', fontFamily: 'Georgia, "Times New Roman", serif' }}>Подарунковий сертифікат</span>
+                <span className="my-2 block h-px w-10" style={{ background: '#D4A843' }} />
+                <span className="line-clamp-2 text-[12.5px] leading-snug" style={{ color: '#F2C76D', fontFamily: 'Georgia, "Times New Roman", serif' }}>{previewTitle}</span>
+                {recipientName.trim() && (
+                  <span className="mt-2 max-w-full truncate text-[11.5px]" style={{ color: '#F5EBD6', fontFamily: 'Georgia, "Times New Roman", serif' }}>Для: {recipientName.trim()}</span>
+                )}
+                {message.trim() && (
+                  <span className="mt-1 line-clamp-2 text-[10px] italic leading-snug" style={{ color: 'rgba(245,235,214,0.7)', fontFamily: 'Georgia, "Times New Roman", serif' }}>«{message.trim()}»</span>
+                )}
+              </div>
+              <figcaption className="mt-1.5 text-center text-[11px] text-gray-400">{t.previewLabel}</figcaption>
+            </figure>
+          )}
           {!hasSelection ? (
             <p className="text-sm text-gray-500">{t.summaryEmpty}</p>
           ) : (

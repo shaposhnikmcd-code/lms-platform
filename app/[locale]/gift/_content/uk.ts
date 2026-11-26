@@ -59,6 +59,7 @@ export const giftContent = {
   promoRejected: 'Промокод не діє на обране',
 
   summary: 'Ваш подарунок',
+  previewLabel: "Так виглядатиме сертифікат",
   summaryEmpty: 'Оберіть, що подарувати',
   total: 'До сплати',
   pay: 'Оплатити сертифікат',

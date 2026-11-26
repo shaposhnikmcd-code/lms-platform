@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { appBaseUrl } from '@/lib/mailer';
+import prisma from '@/lib/prisma';
 
 /// Хости, на які дозволено редіректити після оплати. Host / X-Forwarded-Host
 /// повністю контролюються клієнтом, тому без allow-list це open redirect:
@@ -36,10 +37,22 @@ function getBaseUrl(req: NextRequest): string {
   return appBaseUrl();
 }
 
-function buildSuccessUrl(baseUrl: string, orderRef: string, type: string): string {
+/// Префікс мови для сторінки «дякуємо» сертифіката: покупець повертається на ту мову,
+/// якою оформлював (`GiftCertificate.locale`). Українська — без префікса. Збій БД — без
+/// префікса: сторінка однаково відкриється, лише українською.
+async function giftLocalePrefix(orderRef: string): Promise<string> {
+  try {
+    const cert = await prisma.giftCertificate.findUnique({ where: { orderReference: orderRef }, select: { locale: true } });
+    return cert?.locale === 'en' || cert?.locale === 'pl' ? `/${cert.locale}` : '';
+  } catch {
+    return '';
+  }
+}
+
+async function buildSuccessUrl(baseUrl: string, orderRef: string, type: string): Promise<string> {
   // Подарунковий сертифікат має власну сторінку «дякуємо»: там код, PDF і що робити далі.
   if (type === 'gift' && orderRef) {
-    return `${baseUrl}/gift/thanks?order=${encodeURIComponent(orderRef)}`;
+    return `${baseUrl}${await giftLocalePrefix(orderRef)}/gift/thanks?order=${encodeURIComponent(orderRef)}`;
   }
   const params = new URLSearchParams();
   if (type) params.set('type', type);
@@ -63,7 +76,7 @@ export async function POST(req: NextRequest) {
     const formData = await req.formData();
     const orderReference = (formData.get('orderReference') as string) || '';
     const type = detectType(orderReference);
-    return NextResponse.redirect(buildSuccessUrl(baseUrl, orderReference, type), { status: 303 });
+    return NextResponse.redirect(await buildSuccessUrl(baseUrl, orderReference, type), { status: 303 });
   } catch {
     return NextResponse.redirect(`${baseUrl}/payment/success`, { status: 303 });
   }
@@ -73,5 +86,5 @@ export async function GET(req: NextRequest) {
   const baseUrl = getBaseUrl(req);
   const orderRef = req.nextUrl.searchParams.get('orderRef') || '';
   const type = req.nextUrl.searchParams.get('type') || (orderRef ? detectType(orderRef) : '');
-  return NextResponse.redirect(buildSuccessUrl(baseUrl, orderRef, type), { status: 303 });
+  return NextResponse.redirect(await buildSuccessUrl(baseUrl, orderRef, type), { status: 303 });
 }
