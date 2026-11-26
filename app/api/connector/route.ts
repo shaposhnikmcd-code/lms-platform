@@ -8,6 +8,12 @@ import { notifyManagers } from '@/lib/connectorNotifications';
 import { getConnectorPricing } from '@/lib/connectorPricing';
 import { getConnectorSalesState } from '@/lib/connectorSales';
 import { checkRateLimit } from '@/lib/ratelimit';
+import {
+  CONNECTOR_ITEM_KEY,
+  CONNECTOR_ITEM_TITLE,
+  ORDER_ITEM_MAX_QTY,
+  ORDER_TOTAL_MAX_QTY,
+} from '@/lib/printOrderItems';
 
 const CONNECTOR_ORDER_STATUSES = ['NEW', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'] as const;
 
@@ -38,7 +44,7 @@ export async function POST(req: NextRequest) {
     const rl = await checkRateLimit(req, 'payment');
     if (!rl.ok) return rl.response!;
 
-    const { email, fullName, phone, city, postOffice, shippingCost, callMe, promoCode } = await req.json();
+    const { email, fullName, phone, city, postOffice, shippingCost, callMe, promoCode, items } = await req.json();
 
     // ── Валідація вводу. Роут публічний і створює запис у БД + шле нотифікацію
     // менеджерам, тому перевіряємо все до першого запису.
@@ -78,6 +84,44 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // ── Позиції замовлення: `[{ productId, quantity }]`, де productId — 'connector' або id
+    // товару каталогу «Поліграфія». Без `items` (старі вкладки, /links/connector до оновлення)
+    // — це одна гра, як було завжди. Однакові позиції зливаємо.
+    const wanted = new Map<string, number>();
+    if (items === undefined || items === null) {
+      wanted.set(CONNECTOR_ITEM_KEY, 1);
+    } else {
+      if (!Array.isArray(items) || items.length === 0 || items.length > 30) {
+        return NextResponse.json({ success: false, error: 'Оберіть хоча б один товар' }, { status: 400 });
+      }
+      for (const raw of items) {
+        const pid = raw && typeof raw.productId === 'string' ? raw.productId.trim() : '';
+        const qty = raw ? raw.quantity : undefined;
+        if (!pid || pid.length > 64 || typeof qty !== 'number' || !Number.isInteger(qty) || qty < 1) {
+          return NextResponse.json({ success: false, error: 'Некоректний склад замовлення' }, { status: 400 });
+        }
+        wanted.set(pid, (wanted.get(pid) ?? 0) + qty);
+      }
+    }
+    let totalQty = 0;
+    for (const qty of wanted.values()) {
+      if (qty > ORDER_ITEM_MAX_QTY) {
+        return NextResponse.json(
+          { success: false, error: `Не більше ${ORDER_ITEM_MAX_QTY} одиниць одного товару в замовленні` },
+          { status: 400 },
+        );
+      }
+      totalQty += qty;
+    }
+    if (totalQty > ORDER_TOTAL_MAX_QTY) {
+      return NextResponse.json(
+        { success: false, error: `Не більше ${ORDER_TOTAL_MAX_QTY} одиниць в одному замовленні` },
+        { status: 400 },
+      );
+    }
+    const connectorQty = wanted.get(CONNECTOR_ITEM_KEY) ?? 0;
+    const printIds = [...wanted.keys()].filter((k) => k !== CONNECTOR_ITEM_KEY);
+
     const session = await getServerSession(authOptions);
     const sessionRole = (session?.user as { role?: string } | undefined)?.role;
     const isAdmin = sessionRole === 'ADMIN' || sessionRole === 'MANAGER';
@@ -85,10 +129,34 @@ export async function POST(req: NextRequest) {
     // Продаж зупинено з адмінки (нема партії): кнопки на сайті немає, але роут публічний —
     // відхиляємо і тут, щоб старий таб чи прямий запит не створили замовлення.
     // Адмін/менеджер проходить (тестове замовлення за 1 ₴ для перевірки флоу).
-    const sales = await getConnectorSalesState();
-    if (sales.paused && !isAdmin) {
+    if (connectorQty > 0) {
+      const sales = await getConnectorSalesState();
+      if (sales.paused && !isAdmin) {
+        return NextResponse.json(
+          { success: false, error: 'sales_paused', message: sales.texts.uk.label },
+          { status: 409 },
+        );
+      }
+    }
+
+    // Товари каталогу: мають існувати, бути видимими і не на паузі (адмін проходить паузу,
+    // як і в Конектора). Ціна — лише з БД.
+    const printProducts = printIds.length
+      ? await prisma.printProduct.findMany({
+          where: { id: { in: printIds }, active: true },
+          select: { id: true, titleUk: true, price: true, paused: true, pausedLabel: true },
+        })
+      : [];
+    if (printProducts.length !== printIds.length) {
       return NextResponse.json(
-        { success: false, error: 'sales_paused', message: sales.texts.uk.label },
+        { success: false, error: 'product_unavailable', message: 'Один із товарів більше не продається. Оновіть сторінку.' },
+        { status: 409 },
+      );
+    }
+    const pausedProduct = printProducts.find((p) => p.paused);
+    if (pausedProduct && !isAdmin) {
+      return NextResponse.json(
+        { success: false, error: 'sales_paused', message: `${pausedProduct.titleUk}: ${pausedProduct.pausedLabel || 'продаж зупинено'}` },
         { status: 409 },
       );
     }
@@ -96,7 +164,7 @@ export async function POST(req: NextRequest) {
     // Промокод (категорійний для конектора) — серверна перевірка, задає фіксовану ціну гри.
     let promoApplied = false;
     let promoFixedPrice: number | null = null;
-    if (typeof promoCode === 'string' && promoCode.trim()) {
+    if (connectorQty > 0 && typeof promoCode === 'string' && promoCode.trim()) {
       const cat = await prisma.categoryPromoOverride.findUnique({
         where: { category: 'connector' },
         select: {
@@ -141,7 +209,16 @@ export async function POST(req: NextRequest) {
     /// Онлайн оплачується ТІЛЬКИ гра. Доставку покупець платить при отриманні за тарифом
     /// Нової Пошти, тому в `amount` вона не входить — це ж значення бере
     /// `resolveServerPricing` як суму до оплати у WayForPay.
-    const finalAmount = finalGamePrice;
+    /// Сума = Σ (ціна позиції × кількість). Промокод Конектора задає ціну ОДНІЄЇ гри і на
+    /// товари каталогу не діє; адмін/менеджер платить 1 ₴ за кожну одиницю (тест флоу).
+    const orderItems: { productId: string | null; title: string; unitPrice: number; quantity: number }[] = [];
+    if (connectorQty > 0) {
+      orderItems.push({ productId: null, title: CONNECTOR_ITEM_TITLE, unitPrice: finalGamePrice, quantity: connectorQty });
+    }
+    for (const p of printProducts) {
+      orderItems.push({ productId: p.id, title: p.titleUk, unitPrice: isAdmin ? 1 : p.price, quantity: wanted.get(p.id)! });
+    }
+    const finalAmount = orderItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
 
     // orderReference генерується server-side щоб не довіряти клієнту
     const orderReference = `connector_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
@@ -155,12 +232,15 @@ export async function POST(req: NextRequest) {
         city: cityV,
         postOffice: postOfficeV,
         amount: finalAmount,
-        gamePrice: finalGamePrice,
+        /// Ціна однієї гри; null — у замовленні гри немає (лише товари каталогу).
+        gamePrice: connectorQty > 0 ? finalGamePrice : null,
         shippingCost: finalShippingCost,
+        items: { create: orderItems },
         callMe: callMe || false,
         paymentStatus: 'PENDING',
         orderStatus: 'NEW',
       },
+      include: { items: true },
     });
 
     // Сповіщення менеджерам про нову заявку (best-effort, не блокує відповідь клієнту).
@@ -191,7 +271,7 @@ export async function GET(req: NextRequest) {
     const orders = await prisma.connectorOrder.findMany({
       where: statusFilter,
       orderBy: { createdAt: 'desc' },
-      include: { trackingHistory: { orderBy: { changedAt: 'desc' } } },
+      include: { trackingHistory: { orderBy: { changedAt: 'desc' } }, items: true },
     });
 
     return NextResponse.json({ orders });

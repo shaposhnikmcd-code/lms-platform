@@ -2,6 +2,7 @@
 /// Визначає authoritative ціну на сервері, незалежно від того, що клієнт передав у body.
 /// Забезпечує, що clientAmount не може бути підроблений (C1 security fix).
 
+import { orderItemsProductName } from '@/lib/printOrderItems';
 import prisma from './prisma';
 import { COURSES_BY_SLUG } from './coursesCatalog';
 import { YEARLY_PROGRAM_CONFIG } from './yearlyProgramConfig';
@@ -40,13 +41,15 @@ export async function resolveServerPricing(args: {
   if (orderReference.startsWith('connector_')) {
     const order = await prisma.connectorOrder.findUnique({
       where: { orderReference },
-      select: { amount: true },
+      select: { amount: true, items: { select: { productId: true, title: true, quantity: true } } },
     });
     if (!order) return null;
     return {
       kind: 'connector',
       basePrice: order.amount,
-      productName: 'Гра Конектор',
+      // Склад замовлення — те, що клієнт бачить у віджеті оплати й квитанції WFP.
+      // Сума лишається одним рядком (productCount 1): позиції вже зведені в `amount`.
+      productName: orderItemsProductName(order.items),
       productCount: 1,
       bundleId: null,
       paymentCourseId: null,

@@ -13,6 +13,7 @@
 import prisma from '@/lib/prisma';
 import { sendEmail, esc } from '@/lib/mailer';
 import { sendConnectorMessage, escapeHtml, isConnectorBotConfigured } from '@/lib/telegramConnector';
+import { describeOrderItems, orderHasConnector } from '@/lib/printOrderItems';
 
 export type ConnectorNotificationEvent = 'new' | 'paid';
 
@@ -37,6 +38,9 @@ export interface ConnectorOrderForNotify {
   callMe: boolean;
   paidAt: Date | null;
   createdAt: Date;
+  /// Склад замовлення. Якщо викликач не передав — `notifyManagers` дочитає з БД сам
+  /// (callback, recon-cron і зовнішні продажі передають замовлення без позицій).
+  items?: Array<{ productId: string | null; title: string; unitPrice: number; quantity: number }>;
 }
 
 export interface NotifyResult {
@@ -54,6 +58,15 @@ const EVENT_LABEL: Record<ConnectorNotificationEvent, string> = {
   new: '🆕 Нова заявка на «Конектор»',
   paid: '✅ Оплачено замовлення «Конектор»',
 };
+/// Замовлення без гри (лише товари «Поліграфії») — заголовок без слова «Конектор»,
+/// щоб менеджер не поклав у посилку гру за звичкою.
+const EVENT_LABEL_PRINT: Record<ConnectorNotificationEvent, string> = {
+  new: '🆕 Нова заявка — «Поліграфія»',
+  paid: '✅ Оплачено замовлення — «Поліграфія»',
+};
+function eventTitle(event: ConnectorNotificationEvent, order: ConnectorOrderForNotify): string {
+  return orderHasConnector(order.items) ? EVENT_LABEL[event] : EVENT_LABEL_PRINT[event];
+}
 
 function fmtMoney(value: number | null | undefined): string {
   if (value === null || value === undefined) return '—';
@@ -77,7 +90,7 @@ export interface NotifyOptions {
 }
 
 function buildEmailHtml(event: ConnectorNotificationEvent, order: ConnectorOrderForNotify, warning?: string | null): string {
-  const title = EVENT_LABEL[event];
+  const title = eventTitle(event, order);
   const isPaid = event === 'paid';
   // Попередження перебиває «зелений успіх»: менеджер має одразу бачити, що це не
   // звичайне оплачене замовлення.
@@ -86,6 +99,7 @@ function buildEmailHtml(event: ConnectorNotificationEvent, order: ConnectorOrder
 
   const rows: Array<[string, string]> = [
     ['Замовлення', `<code>${esc(order.orderReference)}</code>`],
+    ['Склад', `<strong>${esc(describeOrderItems(order.items))}</strong>`],
     ['Клієнт', esc(order.fullName)],
     ['Email', `<a href="mailto:${esc(order.email)}">${esc(order.email)}</a>`],
     ['Телефон', `<a href="tel:${esc(order.phone)}">${esc(order.phone)}</a>${order.callMe ? ' <span style="color:#b45309">📞 просив передзвонити</span>' : ''}`],
@@ -129,7 +143,7 @@ function buildEmailHtml(event: ConnectorNotificationEvent, order: ConnectorOrder
 }
 
 function buildTelegramText(event: ConnectorNotificationEvent, order: ConnectorOrderForNotify, warning?: string | null): string {
-  const title = EVENT_LABEL[event];
+  const title = eventTitle(event, order);
   const isPaid = event === 'paid';
   const adminLink = buildAdminLink();
 
@@ -148,6 +162,7 @@ function buildTelegramText(event: ConnectorNotificationEvent, order: ConnectorOr
     `✉️ ${escapeHtml(order.email)}`,
     `📱 ${escapeHtml(order.phone)}${callMeBadge}`,
     `📍 ${escapeHtml(`${order.city}, ${order.postOffice}`)}`,
+    `🛍 <b>${escapeHtml(describeOrderItems(order.items))}</b>`,
     `💰 <b>${escapeHtml(fmtMoney(order.amount))}</b> онлайн${priceBreakdown}`,
     deliveryLine,
     `🧾 <code>${escapeHtml(order.orderReference)}</code>`,
@@ -165,6 +180,18 @@ export async function notifyManagers(
   options?: NotifyOptions,
 ): Promise<NotifyResult> {
   const warning = options?.warning?.trim() || null;
+  if (order.items === undefined) {
+    try {
+      const items = await prisma.connectorOrderItem.findMany({
+        where: { orderId: order.id },
+        select: { productId: true, title: true, unitPrice: true, quantity: true },
+      });
+      order = { ...order, items };
+    } catch (e) {
+      // Без складу сповіщення все одно корисніше, ніж жодного.
+      console.error('[connectorNotifications] items load failed:', e);
+    }
+  }
   const result: NotifyResult = {
     managersTried: 0,
     emailsSent: 0,
@@ -213,7 +240,7 @@ export async function notifyManagers(
   // «✅ Оплачено» там виглядав би як штатне замовлення на відправку.
   const subject = warning
     ? `⚠️ РОЗБІЖНІСТЬ СУМИ — ${order.fullName} (замовлення на ${fmtMoney(order.amount)})`
-    : `${EVENT_LABEL[event]} — ${order.fullName} (${fmtMoney(order.amount)})`;
+    : `${eventTitle(event, order)} — ${order.fullName} (${fmtMoney(order.amount)})`;
   const html = buildEmailHtml(event, order, warning);
   const tgText = buildTelegramText(event, order, warning);
   const tgEnabled = isConnectorBotConfigured();

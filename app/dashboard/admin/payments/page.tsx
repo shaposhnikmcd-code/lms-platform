@@ -1,3 +1,4 @@
+import { orderItemsAdminLabel, isPlainConnectorOrder } from '@/lib/printOrderItems';
 import prisma from '@/lib/prisma';
 import PaymentsView, { type Row } from './_components/PaymentsView';
 import { pluralModules } from '@/lib/yearlyProgramModules';
@@ -47,6 +48,7 @@ export default async function AdminPayments() {
         orderReference: true,
         source: true,
         paidNotifiedAt: true,
+        items: { select: { productId: true, title: true, quantity: true } },
       },
     }),
     prisma.coursePriceOverride.findMany({ select: { slug: true, price: true } }),
@@ -154,9 +156,11 @@ export default async function AdminPayments() {
     clientName: o.fullName,
     clientEmail: o.email,
     clientPhone: o.phone || null,
-    productLabel: 'Конектор',
+    productLabel: orderItemsAdminLabel(o.items),
     amount: o.amount,
-    basePrice: o.amount > 2 ? CONNECTOR_STANDARD_PRICE : null,
+    // Еталон для позначки «зі знижкою» має сенс лише для звичайного «1 × гра»:
+    // у замовленні з кількома позиціями чи з наліпками сума інша не через промокод.
+    basePrice: o.amount > 2 && isPlainConnectorOrder(o.items) ? CONNECTOR_STANDARD_PRICE : null,
     status: o.paymentStatus,
     orderReference: o.orderReference,
     // Конектор — фізичний товар, доступів не видає. Замість цього стежимо, чи менеджерам

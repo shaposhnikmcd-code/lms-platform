@@ -13,6 +13,7 @@ import {
   HiOutlineArrowTopRightOnSquare,
   HiOutlinePhone,
   HiOutlineUserGroup,
+  HiOutlineSquares2X2,
   HiOutlineQueueList,
 } from 'react-icons/hi2';
 import { useAdminTheme, type Theme, type Tone } from '../../_components/adminTheme';
@@ -20,6 +21,7 @@ import { AdminShell, AdminPanel } from '../../_components/AdminShell';
 import SourceBadge, { type SaleSource } from '../../_components/SourceBadge';
 import ManagersTab from './ManagersTab';
 import SalesPanel from './SalesPanel';
+import ProductsTab from './ProductsTab';
 import type { ConnectorSalesState } from '@/lib/connectorSales';
 
 export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED';
@@ -46,6 +48,8 @@ export interface Row {
   orderReference: string;
   isNonStandard: boolean;
   saleSource: SaleSource;
+  /// Склад замовлення, якщо це не звичайне «1 × гра» (кілька ігор, наліпки). Інакше null.
+  itemsBadge: string | null;
 }
 
 export interface SummaryData {
@@ -97,7 +101,7 @@ export default function ConnectorView({
   const { theme, setTheme } = useAdminTheme();
   const dark = theme === 'dark';
 
-  const [view, setView] = useState<'orders' | 'managers'>('orders');
+  const [view, setView] = useState<'orders' | 'managers' | 'products'>('orders');
   const [orderStatus, setOrderStatus] = useState<'ALL' | OrderStatus>('ALL');
   const [paymentStatus, setPaymentStatus] = useState<'ALL' | PaymentStatus>('ALL');
   const [search, setSearch] = useState('');
@@ -166,10 +170,19 @@ export default function ConnectorView({
           icon={<HiOutlineUserGroup className="text-base" />}
           label="Менеджери"
         />
+        <TabButton
+          theme={theme}
+          active={view === 'products'}
+          onClick={() => setView('products')}
+          icon={<HiOutlineSquares2X2 className="text-base" />}
+          label="Товари"
+        />
       </div>
 
       {view === 'managers' ? (
         <ManagersTab theme={theme} />
+      ) : view === 'products' ? (
+        <ProductsTab theme={theme} />
       ) : (
         <>
         <SalesPanel theme={theme} initial={sales} />
@@ -410,6 +423,16 @@ function RowBlock({ r, theme }: { r: Row; theme: Theme }) {
           <SourceBadge source={r.saleSource} />
           <div className="flex flex-col leading-tight">
             <span className={`font-medium ${dark ? 'text-slate-100' : 'text-stone-900'}`}>{r.fullName}</span>
+            {r.itemsBadge && (
+              <span
+                data-order-items-badge
+                className={`mt-1 mb-0.5 self-start px-1.5 py-0.5 rounded text-[11px] font-semibold border ${
+                  dark ? 'bg-amber-400/10 text-amber-200 border-amber-400/30' : 'bg-amber-50 text-amber-900 border-amber-300/70'
+                }`}
+              >
+                🛍 {r.itemsBadge}
+              </span>
+            )}
             <span className={`text-[11px] ${dark ? 'text-slate-500' : 'text-stone-500'}`}>{r.email}</span>
           </div>
         </div>

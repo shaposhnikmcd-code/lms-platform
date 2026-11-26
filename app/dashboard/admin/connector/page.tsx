@@ -1,4 +1,5 @@
 import prisma from '@/lib/prisma';
+import { orderItemsBadge } from '@/lib/printOrderItems';
 import ConnectorView, { type Row, type SummaryData } from './_components/ConnectorView';
 import { getConnectorSalesState } from '@/lib/connectorSales';
 
@@ -31,6 +32,7 @@ export default async function AdminConnectorPage() {
         callMe: true,
         orderReference: true,
         source: true,
+        items: { select: { productId: true, title: true, quantity: true } },
       },
     }),
     prisma.connectorOrder.count(),
@@ -66,6 +68,7 @@ export default async function AdminConnectorPage() {
     callMe: o.callMe,
     orderReference: o.orderReference,
     saleSource: o.source,
+    itemsBadge: orderItemsBadge(o.items),
     isNonStandard:
       o.paymentStatus === 'PAID' &&
       (o.gamePrice ?? CONNECTOR_STANDARD_PRICE) !== CONNECTOR_STANDARD_PRICE &&

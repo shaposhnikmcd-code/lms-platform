@@ -1,3 +1,4 @@
+import { orderItemsAdminLabel } from '@/lib/printOrderItems';
 import prisma from '@/lib/prisma';
 import PaymentLogsView, { type PaymentLogsData } from './_components/PaymentLogsView';
 import { pluralModules } from '@/lib/yearlyProgramModules';
@@ -130,7 +131,7 @@ export default async function PaymentLogsPage({
         }),
         prisma.connectorOrder.findMany({
           where: { orderReference: { in: allOrderRefs } },
-          select: { orderReference: true, source: true, phone: true },
+          select: { orderReference: true, source: true, phone: true, items: { select: { productId: true, title: true, quantity: true } } },
         }),
       ])
     : [[], []];
@@ -152,6 +153,8 @@ export default async function PaymentLogsPage({
   for (const c of connectorSources) {
     sourceByOrderRef.set(c.orderReference, c.source);
     if (c.phone) phoneByOrderRef.set(c.orderReference, c.phone);
+    // Склад замовлення «Поліграфії» — та сама назва, що й у «Платежах».
+    productNameByOrderRef.set(c.orderReference, orderItemsAdminLabel(c.items));
   }
 
   // Резолвимо "Вид" (деталь) під kind-правилами:
@@ -165,7 +168,7 @@ export default async function PaymentLogsPage({
     orderRef: string | null,
     autoRenew: boolean | null,
   ): string | null {
-    if (kind === 'connector') return 'Конектор';
+    if (kind === 'connector') return (orderRef && productNameByOrderRef.get(orderRef)) || 'Конектор';
     if (kind === 'yearly') return 'Річна підписка';
     if (kind === 'monthly') {
       // Кілька модулів наперед — та сама назва, що й у Платежах.

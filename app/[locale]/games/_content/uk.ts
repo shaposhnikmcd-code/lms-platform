@@ -74,6 +74,8 @@ export const gamesContent = {
     exampleApt: "напр. 45",
     nameUkrainianError: "Введіть ПІБ українськими літерами",
     nameFullError: "Введіть повне ПІБ: Прізвище Ім'я По батькові",
+    itemsTitle: "Ваше замовлення",
+    itemsEmpty: "Оберіть хоча б один товар",
     countries: [
       { code: "UA", name: "Україна" },
       { code: "PL", name: "Польща" },

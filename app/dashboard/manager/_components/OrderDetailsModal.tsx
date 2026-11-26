@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { describeOrderItems } from '@/lib/printOrderItems';
 import { HiOutlineXMark, HiOutlinePhone } from 'react-icons/hi2';
 import { useAdminTheme, type Theme } from '../../admin/_components/adminTheme';
 
@@ -38,6 +39,7 @@ function detectDeliveryType(postOffice: string): 'warehouse' | 'courier' {
 }
 
 interface Order {
+  items?: Array<{ productId: string | null; title: string; quantity: number }>;
   id: string;
   createdAt: string;
   email: string;
@@ -202,6 +204,9 @@ export default function OrderDetailsModal({
               <h3 className={`text-[16px] font-semibold truncate ${dark ? 'text-white' : 'text-stone-900'}`}>
                 {order.fullName}
               </h3>
+              <p data-order-items className={`mt-1 text-[13px] font-semibold ${dark ? 'text-amber-200' : 'text-amber-900'}`}>
+                🛍 {describeOrderItems(order.items)}
+              </p>
             </div>
             <button
               onClick={onClose}

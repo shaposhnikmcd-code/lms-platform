@@ -74,6 +74,8 @@ export const gamesContent = {
     exampleApt: "np. 45",
     nameUkrainianError: "Wpisz pełne imię i nazwisko cyrylicą",
     nameFullError: "Wpisz pełne imię i nazwisko: Nazwisko Imię Drugie imię",
+    itemsTitle: "Twoje zamówienie",
+    itemsEmpty: "Wybierz co najmniej jeden produkt",
     countries: [
       { code: "UA", name: "Ukraina" },
       { code: "PL", name: "Polska" },

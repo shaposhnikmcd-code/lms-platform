@@ -1,6 +1,7 @@
 'use client';
 
 import { useSession } from 'next-auth/react';
+import { orderItemsBadge } from '@/lib/printOrderItems';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -42,6 +43,8 @@ interface Order {
   orderStatus: OrderStatus;
   source: SaleSource;
   gamePrice?: number | null;
+  /// Позиції замовлення (товар × кількість). Порожньо/нема — звичайне «1 × гра».
+  items?: Array<{ productId: string | null; title: string; quantity: number }>;
   shippingCost?: number | null;
   actualShippingCost?: number | null;
   trackingNumber: string | null;
@@ -823,6 +826,17 @@ function OrderRow({
             <div className={`font-medium truncate ${dark ? 'text-slate-100' : 'text-stone-900'}`} title={order.fullName}>
               {order.fullName}
             </div>
+            {orderItemsBadge(order.items) && (
+              <div
+                data-order-items-badge
+                title={orderItemsBadge(order.items) ?? undefined}
+                className={`my-0.5 inline-block max-w-full truncate px-1.5 py-0.5 rounded text-[11px] font-semibold border ${
+                  dark ? 'bg-amber-400/10 text-amber-200 border-amber-400/30' : 'bg-amber-50 text-amber-900 border-amber-300/70'
+                }`}
+              >
+                🛍 {orderItemsBadge(order.items)}
+              </div>
+            )}
             <div className={`text-[11px] tabular-nums whitespace-nowrap ${dark ? 'text-slate-500' : 'text-stone-500'}`}>{order.phone}</div>
           </div>
         </div>

@@ -1,6 +1,6 @@
 'use client';
 
-/// Підсумок замовлення. Онлайн оплачується ТІЛЬКИ гра — і для України, і для ЄС.
+/// Підсумок замовлення. Онлайн оплачуються ТІЛЬКИ товари — і для України, і для ЄС.
 /// Доставка показується довідково (орієнтир з калькулятора НП) і оплачується при
 /// отриманні, тому в «Разом» вона не входить.
 interface Props {
@@ -8,9 +8,10 @@ interface Props {
   deliveryCost: number | null;
   loadingDeliveryCost: boolean;
   citySelected: boolean;
-  gamePrice: number;
+  /// Рядки замовлення (назва вже з кількістю) і сума до оплати онлайн.
+  lines: { label: string; amount: number }[];
+  total: number;
   labels: {
-    gameLabel: string;
     total: string;
     calculating: string;
     selectCity: string;
@@ -23,19 +24,21 @@ interface Props {
   };
 }
 
-export default function DeliveryCostSummary({ isUkraine, deliveryCost, loadingDeliveryCost, citySelected, gamePrice, labels }: Props) {
+export default function DeliveryCostSummary({ isUkraine, deliveryCost, loadingDeliveryCost, citySelected, lines, total, labels }: Props) {
   const cur = labels.currency ?? 'грн';
 
   if (!isUkraine) {
     return (
       <div className="bg-gray-50 rounded-xl p-4 space-y-2">
-        <div className="flex justify-between text-sm text-gray-600">
-          <span>{labels.gameLabel}</span>
-          <span>{`${gamePrice} ${cur}`}</span>
-        </div>
+        {lines.map((line) => (
+          <div key={line.label} className="flex justify-between gap-3 text-sm text-gray-600">
+            <span>{line.label}</span>
+            <span className="whitespace-nowrap">{`${line.amount} ${cur}`}</span>
+          </div>
+        ))}
         <div className="border-t border-gray-200 pt-2 flex justify-between font-bold text-[#1C3A2E]">
           <span>{labels.total}</span>
-          <span className="text-[#D4A017]">{`${gamePrice} ${cur}`}</span>
+          <span className="text-[#D4A017]">{`${total} ${cur}`}</span>
         </div>
         <p className="text-xs text-gray-400 pt-1">
           {labels.euPickupNote}
@@ -54,17 +57,19 @@ export default function DeliveryCostSummary({ isUkraine, deliveryCost, loadingDe
 
   return (
     <div className="bg-gray-50 rounded-xl p-4 space-y-2">
-      <div className="flex justify-between text-sm text-gray-600">
-        <span>{labels.gameLabel}</span>
-        <span>{`${gamePrice} ${cur}`}</span>
-      </div>
+      {lines.map((line) => (
+        <div key={line.label} className="flex justify-between gap-3 text-sm text-gray-600">
+          <span>{line.label}</span>
+          <span className="whitespace-nowrap">{`${line.amount} ${cur}`}</span>
+        </div>
+      ))}
       <div className="flex justify-between text-sm text-gray-600">
         <span>{`${labels.novaPoshtaDelivery} (${labels.deliveryOnReceipt})`}</span>
         {renderDeliveryValue()}
       </div>
       <div className="border-t border-gray-200 pt-2 flex justify-between font-bold text-[#1C3A2E]">
         <span>{labels.total}</span>
-        <span className="text-[#D4A017]">{`${gamePrice} ${cur}`}</span>
+        <span className="text-[#D4A017]">{`${total} ${cur}`}</span>
       </div>
       <p className="text-xs text-gray-400 pt-1">
         {labels.uaPickupNote}

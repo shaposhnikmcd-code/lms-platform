@@ -75,6 +75,8 @@ export const connectorContent = {
     exampleApt: "e.g. 45",
     nameUkrainianError: "Please use Ukrainian letters for the full name",
     nameFullError: "Please enter the full name: Last First Patronymic",
+    itemsTitle: "Your order",
+    itemsEmpty: "Choose at least one item",
     countries: [
       { code: "UA", name: "Ukraine" },
       { code: "PL", name: "Poland" },

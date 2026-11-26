@@ -532,10 +532,65 @@ model ConnectorOrder {
   /// orderReference з зовнішньої системи
   externalRef        String?
   trackingHistory    ConnectorOrderTrackingLog[]
+  /// Позиції замовлення (товар × кількість). Порожньо в замовленнях, створених до
+  /// появи каталогу «Поліграфія» і в зовнішніх продажах — це означає «1 × Конектор».
+  items              ConnectorOrderItem[]
 
   @@index([paymentStatus])
   @@index([orderStatus])
   @@index([source])
+}
+
+/// Позиція замовлення розділу «Поліграфія». Назва й ціна — знімок на момент замовлення:
+/// подальша зміна ціни чи назви товару в каталозі не переписує історію.
+/// `productId = null` — гра «Конектор» (вона живе поза каталогом: своя ціна в
+/// `CategoryPromoOverride` і свій стан продажу в `ConnectorSalesSetting`).
+model ConnectorOrderItem {
+  id        String         @id @default(cuid())
+  orderId   String
+  order     ConnectorOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String?
+  product   PrintProduct?  @relation(fields: [productId], references: [id], onDelete: SetNull)
+  title     String
+  unitPrice Int
+  quantity  Int
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+/// Товар каталогу «Поліграфія» (наліпки тощо) — фізичний товар з доставкою Новою Поштою,
+/// замовляється тим самим флоу, що й «Конектор» (`ConnectorOrder` + `ConnectorOrderItem`).
+/// Адмін додає товари, міняє ціну, фото й зупиняє продаж кожного окремо.
+model PrintProduct {
+  id            String   @id @default(cuid())
+  slug          String   @unique
+  titleUk       String
+  titleEn       String?
+  titlePl       String?
+  descriptionUk String   @default("")
+  descriptionEn String?
+  descriptionPl String?
+  price         Int
+  /// URL-и фото (Cloudinary або шлях у /public). Перше — обкладинка.
+  images        String[] @default([])
+  /// false — товар прихований із сайту (чернетка/архів).
+  active        Boolean  @default(true)
+  /// Продаж зупинено: товар видно, але замість «Замовити» — текст адміна.
+  paused        Boolean  @default(false)
+  pausedLabel   String?
+  pausedNote    String?
+  pausedLabelEn String?
+  pausedNoteEn  String?
+  pausedLabelPl String?
+  pausedNotePl  String?
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  updatedBy     String?
+  orderItems    ConnectorOrderItem[]
+
+  @@index([active, sortOrder])
 }
 
 model ConnectorOrderTrackingLog {

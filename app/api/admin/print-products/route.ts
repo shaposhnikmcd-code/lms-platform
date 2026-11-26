@@ -1,0 +1,179 @@
+import { NextRequest, NextResponse } from 'next/server';
+import prisma from '@/lib/prisma';
+import { isAdmin, getAdminActor } from '@/lib/adminAuth';
+import { revalidateLocalized } from '@/lib/revalidatePaths';
+import {
+  PRINT_TITLE_MAX,
+  PRINT_DESCRIPTION_MAX,
+  PRINT_PRICE_MAX,
+  PRINT_IMAGES_MAX,
+} from '@/lib/printProducts';
+import { CONNECTOR_PAUSED_LABEL_MAX, CONNECTOR_PAUSED_NOTE_MAX } from '@/lib/connectorSales';
+
+/// Каталог «Поліграфія» в адмінці (вкладка «Товари» на /dashboard/admin/connector). Лише ADMIN.
+/// GET   — усі товари (включно з прихованими).
+/// POST  — створити товар.
+/// PATCH — змінити товар за `id` (передаються лише поля, які міняються).
+/// Видалення немає свідомо: товар ховають з сайту (`active=false`), щоб історія
+/// замовлень не втрачала посилання на нього.
+
+type Clean = string | null | 'invalid';
+
+function text(raw: unknown, max: number, multiline = false): Clean {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string') return 'invalid';
+  const t = multiline
+    ? raw.replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+    : raw.replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  if (t.length > max) return 'invalid';
+  return t;
+}
+
+/// Фото — лише з нашого Cloudinary (завантажені через /api/upload) або з /public сайту.
+function cleanImages(raw: unknown): string[] | 'invalid' {
+  if (!Array.isArray(raw) || raw.length > PRINT_IMAGES_MAX) return 'invalid';
+  const out: string[] = [];
+  for (const v of raw) {
+    if (typeof v !== 'string') return 'invalid';
+    const u = v.trim();
+    const ok = /^https:\/\/res\.cloudinary\.com\/[^\s]+$/.test(u) || /^\/[A-Za-z0-9/_.\- ]+\.(jpe?g|png|webp)$/i.test(u);
+    if (!ok || u.length > 500) return 'invalid';
+    if (!out.includes(u)) out.push(u);
+  }
+  return out;
+}
+
+function slugify(title: string): string {
+  const map: Record<string, string> = {
+    а: 'a', б: 'b', в: 'v', г: 'h', ґ: 'g', д: 'd', е: 'e', є: 'ie', ж: 'zh', з: 'z', и: 'y', і: 'i', ї: 'i', й: 'i',
+    к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch',
+    ш: 'sh', щ: 'shch', ь: '', ю: 'iu', я: 'ia',
+  };
+  const s = title
+    .toLowerCase()
+    .split('')
+    .map((ch) => map[ch] ?? ch)
+    .join('')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return s || 'tovar';
+}
+
+type Body = Record<string, unknown>;
+
+/// Розбирає поля товару з тіла запиту. `partial` — для PATCH: відсутні поля не чіпаємо.
+function parseFields(body: Body, partial: boolean): { data: Record<string, unknown> } | { error: string } {
+  const data: Record<string, unknown> = {};
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
+
+  if (!partial || has('titleUk')) {
+    const v = text(body.titleUk, PRINT_TITLE_MAX);
+    if (v === 'invalid' || v === null) return { error: `Назва (українською) обовʼязкова, до ${PRINT_TITLE_MAX} символів` };
+    data.titleUk = v;
+  }
+  for (const k of ['titleEn', 'titlePl'] as const) {
+    if (!has(k)) continue;
+    const v = text(body[k], PRINT_TITLE_MAX);
+    if (v === 'invalid') return { error: `Назва — до ${PRINT_TITLE_MAX} символів` };
+    data[k] = v;
+  }
+  if (has('descriptionUk')) {
+    const v = text(body.descriptionUk, PRINT_DESCRIPTION_MAX, true);
+    if (v === 'invalid') return { error: `Опис — до ${PRINT_DESCRIPTION_MAX} символів` };
+    data.descriptionUk = v ?? '';
+  }
+  for (const k of ['descriptionEn', 'descriptionPl'] as const) {
+    if (!has(k)) continue;
+    const v = text(body[k], PRINT_DESCRIPTION_MAX, true);
+    if (v === 'invalid') return { error: `Опис — до ${PRINT_DESCRIPTION_MAX} символів` };
+    data[k] = v;
+  }
+  if (!partial || has('price')) {
+    const p = body.price;
+    if (typeof p !== 'number' || !Number.isInteger(p) || p < 1 || p > PRINT_PRICE_MAX) {
+      return { error: `Ціна — ціле число від 1 до ${PRINT_PRICE_MAX} ₴` };
+    }
+    data.price = p;
+  }
+  if (has('images')) {
+    const imgs = cleanImages(body.images);
+    if (imgs === 'invalid') return { error: `Фото — до ${PRINT_IMAGES_MAX} штук, завантажені через адмінку` };
+    data.images = imgs;
+  }
+  for (const k of ['active', 'paused'] as const) {
+    if (!has(k)) continue;
+    if (typeof body[k] !== 'boolean') return { error: `${k} має бути boolean` };
+    data[k] = body[k];
+  }
+  for (const k of ['pausedLabel', 'pausedLabelEn', 'pausedLabelPl'] as const) {
+    if (!has(k)) continue;
+    const v = text(body[k], CONNECTOR_PAUSED_LABEL_MAX);
+    if (v === 'invalid') return { error: `Текст замість кнопки — до ${CONNECTOR_PAUSED_LABEL_MAX} символів` };
+    data[k] = v;
+  }
+  for (const k of ['pausedNote', 'pausedNoteEn', 'pausedNotePl'] as const) {
+    if (!has(k)) continue;
+    const v = text(body[k], CONNECTOR_PAUSED_NOTE_MAX);
+    if (v === 'invalid') return { error: `Пояснення — до ${CONNECTOR_PAUSED_NOTE_MAX} символів` };
+    data[k] = v;
+  }
+  if (has('sortOrder')) {
+    const n = body.sortOrder;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > 100000) return { error: 'Порядок — ціле число' };
+    data.sortOrder = n;
+  }
+  return { data };
+}
+
+async function listProducts() {
+  return prisma.printProduct.findMany({ orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] });
+}
+
+export async function GET(req: NextRequest) {
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  return NextResponse.json({ products: await listProducts() });
+}
+
+export async function POST(req: NextRequest) {
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const body = (await req.json().catch(() => ({}))) as Body;
+  const parsed = parseFields(body, false);
+  if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+
+  const actor = (await getAdminActor(req))?.email ?? null;
+  const base = slugify(String(parsed.data.titleUk));
+  let slug = base;
+  for (let i = 2; await prisma.printProduct.findUnique({ where: { slug }, select: { id: true } }); i++) {
+    slug = `${base}-${i}`;
+  }
+  const last = await prisma.printProduct.aggregate({ _max: { sortOrder: true } });
+  await prisma.printProduct.create({
+    data: {
+      ...(parsed.data as { titleUk: string; price: number }),
+      slug,
+      sortOrder: (last._max.sortOrder ?? 0) + 10,
+      updatedBy: actor,
+    },
+  });
+  revalidateLocalized('/games');
+  return NextResponse.json({ products: await listProducts() });
+}
+
+export async function PATCH(req: NextRequest) {
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const body = (await req.json().catch(() => ({}))) as Body;
+  const id = typeof body.id === 'string' ? body.id : '';
+  if (!id) return NextResponse.json({ error: 'id обовʼязковий' }, { status: 400 });
+  const parsed = parseFields(body, true);
+  if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+
+  const exists = await prisma.printProduct.findUnique({ where: { id }, select: { id: true } });
+  if (!exists) return NextResponse.json({ error: 'Товар не знайдено' }, { status: 404 });
+
+  const actor = (await getAdminActor(req))?.email ?? null;
+  await prisma.printProduct.update({ where: { id }, data: { ...parsed.data, updatedBy: actor } });
+  revalidateLocalized('/games');
+  return NextResponse.json({ products: await listProducts() });
+}

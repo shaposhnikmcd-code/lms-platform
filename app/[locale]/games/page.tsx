@@ -5,6 +5,7 @@ import { getCurrency } from '@/lib/currency';
 import { gamesContent } from './_content/uk';
 import { getConnectorPricing } from '@/lib/connectorPricing';
 import { getConnectorSalesState, connectorSalesForLocale } from '@/lib/connectorSales';
+import { getPublicPrintProducts } from '@/lib/printProducts';
 import GamesPageClient from './_components/GamesPageClient';
 
 // ISR вимкнено: ціна Конектора резолвиться з БД (override з адмінки).
@@ -30,7 +31,12 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function GamesPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
-  const [c, pricing, salesState] = await Promise.all([getContent(locale), getConnectorPricing(), getConnectorSalesState()]);
+  const [c, pricing, salesState, products] = await Promise.all([
+    getContent(locale),
+    getConnectorPricing(),
+    getConnectorSalesState(),
+    getPublicPrintProducts(locale),
+  ]);
   const sales = connectorSalesForLocale(salesState, locale);
   const currency = getCurrency(locale);
   return (
@@ -43,6 +49,7 @@ export default async function GamesPage({ params }: { params: Promise<{ locale: 
       salesPaused={sales.paused}
       pausedLabel={sales.label}
       pausedNote={sales.note}
+      products={products}
     />
   );
 }

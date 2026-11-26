@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useMemo } from 'react';
 import { useSession } from 'next-auth/react';
-import { FaTimes, FaShoppingCart, FaEnvelope, FaUser } from 'react-icons/fa';
+import { FaTimes, FaShoppingCart, FaEnvelope, FaUser, FaMinus, FaPlus } from 'react-icons/fa';
 import UkraineDelivery from './_components/UkraineDelivery';
 import EuDelivery from './_components/EuDelivery';
 import DeliveryInfo from './_components/DeliveryInfo';
@@ -74,7 +74,22 @@ interface FormLabels {
   exampleApt: string;
   nameUkrainianError: string;
   nameFullError: string;
+  /// Заголовок блоку з товарами й кількістю. Необов'язковий — щоб старі набори текстів
+  /// не ламались.
+  itemsTitle?: string;
+  itemsEmpty?: string;
 }
+
+/// Товар, який можна покласти в замовлення. `key` — 'connector' або id товару каталогу
+/// «Поліграфія» (те саме значення йде в `items[].productId` запиту).
+export interface OrderCatalogItem {
+  key: string;
+  title: string;
+  price: number;
+}
+
+const CONNECTOR_KEY = 'connector';
+const ITEM_MAX_QTY = 20;
 
 interface OrderFormProps {
   isOpen: boolean;
@@ -82,6 +97,11 @@ interface OrderFormProps {
   labels?: FormLabels;
   /// Поточна ціна гри (override з адмінки або дефолт). Якщо не передано — fallback 1099.
   gamePrice?: number;
+  /// Що можна замовити в цій формі. Не передано — лише гра «Конектор» (як було).
+  /// Товари на паузі сюди не кладуть.
+  catalog?: OrderCatalogItem[];
+  /// Початкова кількість по ключах; не передано — 1 × перший товар каталогу.
+  initialItems?: Record<string, number>;
 }
 
 const GAME_PRICE_FALLBACK = 1099;
@@ -145,7 +165,7 @@ const defaultLabels: FormLabels = {
   nameFullError: "Введіть повне ПІБ: Прізвище Ім'я По батькові",
 };
 
-export default function OrderForm({ isOpen, onClose, labels, gamePrice }: OrderFormProps) {
+export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog, initialItems }: OrderFormProps) {
   const l = labels ?? defaultLabels;
   const resolvedGamePrice = typeof gamePrice === 'number' && gamePrice > 0 ? gamePrice : GAME_PRICE_FALLBACK;
   const { data: session } = useSession();
@@ -193,16 +213,42 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice }: OrderF
 
   const euCityDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const items: OrderCatalogItem[] = useMemo(
+    () => (catalog && catalog.length > 0 ? catalog : [{ key: CONNECTOR_KEY, title: l.gameLabel, price: resolvedGamePrice }]),
+    [catalog, l.gameLabel, resolvedGamePrice],
+  );
+  const [quantities, setQuantities] = useState<Record<string, number>>(() => {
+    const init: Record<string, number> = {};
+    for (const it of items) {
+      const q = initialItems?.[it.key];
+      if (typeof q === 'number' && q > 0) init[it.key] = Math.min(ITEM_MAX_QTY, Math.floor(q));
+    }
+    if (Object.keys(init).length === 0 && items[0]) init[items[0].key] = 1;
+    return init;
+  });
+  const changeQty = (key: string, delta: number) =>
+    setQuantities((prev) => ({ ...prev, [key]: Math.max(0, Math.min(ITEM_MAX_QTY, (prev[key] ?? 0) + delta)) }));
+
   const isUkraine = formData.country === 'UA';
   const baseGamePrice = isAdmin ? ADMIN_TEST_PRICE : resolvedGamePrice;
   const effectiveGamePrice = promoApplied && promoPrice !== null ? promoPrice : baseGamePrice;
+  /// Ціна одиниці: гра — з урахуванням промокоду; товари каталогу — своя ціна
+  /// (промокод Конектора на них не діє). Адмін/менеджер — 1 ₴ за одиницю, як рахує сервер.
+  const unitPrice = (it: OrderCatalogItem) =>
+    it.key === CONNECTOR_KEY ? effectiveGamePrice : (isAdmin ? ADMIN_TEST_PRICE : it.price);
+  const chosen = items.filter((it) => (quantities[it.key] ?? 0) > 0);
+  const hasConnector = chosen.some((it) => it.key === CONNECTOR_KEY);
+  const summaryLines = chosen.map((it) => {
+    const q = quantities[it.key];
+    return { label: q > 1 ? `${it.title} × ${q}` : it.title, amount: unitPrice(it) * q };
+  });
   /// Доставка НЕ входить в онлайн-оплату — покупець платить її при отриманні за тарифом
   /// Нової Пошти. Значення з калькулятора НП лишається суто довідковим: показуємо його
   /// в підсумку і кладемо в `ConnectorOrder.shippingCost`, щоб менеджер бачив орієнтир.
   /// Тому промокод його більше не обнуляє, і для адмін-тесту він теж реальний.
   const estimatedDeliveryCost = deliveryCost;
   /// Єдина сума, яка йде у WayForPay.
-  const payableAmount = effectiveGamePrice;
+  const payableAmount = summaryLines.reduce((sum, line) => sum + line.amount, 0);
 
   const handleApplyPromo = async () => {
     if (!promoCode.trim()) return;
@@ -373,6 +419,7 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice }: OrderF
       setNameError(nameErr);
       return;
     }
+    if (chosen.length === 0) return;
     setIsSubmitting(true);
     setSubmitStatus(null);
     try {
@@ -393,7 +440,8 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice }: OrderF
           gamePrice: effectiveGamePrice,
           shippingCost: estimatedDeliveryCost ?? 0,
           callMe: formData.callMe,
-          promoCode: promoApplied ? promoCode.trim() : undefined,
+          promoCode: promoApplied && hasConnector ? promoCode.trim() : undefined,
+          items: chosen.map((it) => ({ productId: it.key, quantity: quantities[it.key] })),
         }),
       });
       if (!orderRes.ok) throw new Error('Order save error');
@@ -451,7 +499,7 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice }: OrderF
           <div className="p-8">
             <div className="text-center mb-8">
               <h2 className="text-3xl font-bold text-[#1C3A2E] mb-2">{l.title}</h2>
-              <p className="text-gray-500">{l.subtitle}</p>
+              {items.length === 1 && items[0].key === CONNECTOR_KEY && <p className="text-gray-500">{l.subtitle}</p>}
             </div>
 
             {submitStatus === 'error' && (
@@ -461,6 +509,40 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice }: OrderF
             )}
 
             <form onSubmit={handleSubmit} className="space-y-6">
+
+              {/* Склад замовлення: товар × кількість. Усе їде однією посилкою. */}
+              <div data-order-items>
+                <p className="block text-sm font-medium text-gray-700 mb-2">{l.itemsTitle ?? 'Ваше замовлення'}</p>
+                <div className="border border-gray-200 rounded-xl divide-y divide-gray-100">
+                  {items.map((it) => {
+                    const q = quantities[it.key] ?? 0;
+                    return (
+                      <div key={it.key} className="flex items-center justify-between gap-3 px-4 py-3">
+                        <div className="min-w-0">
+                          <p className={`text-sm font-medium ${q > 0 ? 'text-[#1C3A2E]' : 'text-gray-400'}`}>{it.title}</p>
+                          <p className="text-xs text-gray-500">{`${unitPrice(it)} ${l.currency ?? 'грн'}`}</p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button type="button" onClick={() => changeQty(it.key, -1)} disabled={q === 0}
+                            aria-label={`${it.title}: −1`}
+                            className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:border-[#D4A017] hover:text-[#1C3A2E] transition-colors disabled:opacity-40 disabled:hover:border-gray-200">
+                            <FaMinus size={11} />
+                          </button>
+                          <span className="w-7 text-center text-base font-semibold tabular-nums text-[#1C3A2E]" aria-live="polite">{q}</span>
+                          <button type="button" onClick={() => changeQty(it.key, 1)} disabled={q >= ITEM_MAX_QTY}
+                            aria-label={`${it.title}: +1`}
+                            className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:border-[#D4A017] hover:text-[#1C3A2E] transition-colors disabled:opacity-40 disabled:hover:border-gray-200">
+                            <FaPlus size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {chosen.length === 0 && (
+                  <p className="mt-1 text-xs text-red-500">{l.itemsEmpty ?? 'Оберіть хоча б один товар'}</p>
+                )}
+              </div>
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -601,6 +683,7 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice }: OrderF
 
               {!isUkraine && <DeliveryInfo labels={l} />}
 
+              {hasConnector && (
               <div>
                 <label htmlFor="connector-promo" className="block text-sm font-medium text-gray-700 mb-1">
                   Промокод
@@ -644,13 +727,15 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice }: OrderF
                   </p>
                 )}
               </div>
+              )}
 
               <DeliveryCostSummary
                 isUkraine={isUkraine}
                 deliveryCost={estimatedDeliveryCost}
                 loadingDeliveryCost={loadingDeliveryCost}
                 citySelected={!!selectedCityRef}
-                gamePrice={effectiveGamePrice}
+                lines={summaryLines}
+                total={payableAmount}
                 labels={l}
               />
 
@@ -660,7 +745,7 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice }: OrderF
                 <label htmlFor="callMe" className="ml-2 text-sm text-gray-600">{l.callMe}</label>
               </div>
 
-              <button type="submit" disabled={isSubmitting}
+              <button type="submit" disabled={isSubmitting || chosen.length === 0}
                 className="w-full bg-[#D4A017] text-white font-bold py-4 px-6 rounded-xl hover:bg-[#b88913] transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-lg">
                 {isSubmitting ? (
                   <>
