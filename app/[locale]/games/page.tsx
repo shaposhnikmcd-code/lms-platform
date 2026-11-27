@@ -23,8 +23,8 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
   return buildPageMetadata({
     locale,
     path: '/games',
-    title: `${c.pageTitle} — ${c.gameTitle}`,
-    description: `${c.gameSubtitle}. ${c.desc1}`,
+    title: c.pageTitle,
+    description: c.heroLead,
     image: { url: '/Connector game.jpg', width: 1024, height: 1280, alt: c.gameTitle },
   });
 }
