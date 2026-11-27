@@ -28,6 +28,8 @@ export interface ConnectorSalesTexts {
 
 export interface ConnectorSalesState {
   paused: boolean;
+  /// Залишок гри, шт.; null — не ведеться (продаж без обмежень).
+  stock: number | null;
   texts: Record<ConnectorSalesLocale, ConnectorSalesTexts>;
   updatedBy: string | null;
   updatedAt: string | null;
@@ -36,6 +38,8 @@ export interface ConnectorSalesState {
 /// Те, що бачить одна мовна версія сторінки.
 export interface ConnectorSalesForLocale extends ConnectorSalesTexts {
   paused: boolean;
+  /// Залишок гри, шт.; null — не ведеться, 0 — немає в наявності.
+  stock: number | null;
 }
 
 export type ConnectorSalesInput = {
@@ -45,6 +49,7 @@ export type ConnectorSalesInput = {
 
 const OPEN: ConnectorSalesState = {
   paused: false,
+  stock: null,
   texts: {
     uk: { label: CONNECTOR_PAUSED_LABEL_DEFAULT.uk, note: null },
     en: { label: CONNECTOR_PAUSED_LABEL_DEFAULT.en, note: null },
@@ -62,6 +67,7 @@ type Row = {
   pausedNoteEn: string | null;
   pausedLabelPl: string | null;
   pausedNotePl: string | null;
+  stock: number | null;
   updatedBy: string | null;
   updatedAt: Date;
 };
@@ -77,6 +83,7 @@ function toState(row: Row | null): ConnectorSalesState {
   if (!row) return OPEN;
   return {
     paused: row.paused,
+    stock: row.stock,
     texts: {
       uk: texts("uk", row.pausedLabel, row.pausedNote),
       en: texts("en", row.pausedLabelEn, row.pausedNoteEn),
@@ -91,7 +98,7 @@ export function connectorSalesForLocale(state: ConnectorSalesState, locale: stri
   const loc: ConnectorSalesLocale = (CONNECTOR_SALES_LOCALES as readonly string[]).includes(locale)
     ? (locale as ConnectorSalesLocale)
     : "uk";
-  return { paused: state.paused, ...state.texts[loc] };
+  return { paused: state.paused, stock: state.stock, ...state.texts[loc] };
 }
 
 /// Fail-open: якщо БД недоступна — продаж вважається відкритим (як і ціна в
@@ -122,6 +129,17 @@ export async function setConnectorSalesState(input: ConnectorSalesInput, updated
     where: { id: CONNECTOR_SALES_SINGLETON_ID },
     create: { id: CONNECTOR_SALES_SINGLETON_ID, ...data },
     update: data,
+  });
+  return toState(row);
+}
+
+/// Залишок гри з адмінки: число (0…PRINT_STOCK_MAX) або null — не вести. Зупинку продажу
+/// й тексти не чіпає. Розсилку «знову в наявності» запускає викликач (API адмінки).
+export async function setConnectorStock(stock: number | null, updatedBy: string | null): Promise<ConnectorSalesState> {
+  const row = await prisma.connectorSalesSetting.upsert({
+    where: { id: CONNECTOR_SALES_SINGLETON_ID },
+    create: { id: CONNECTOR_SALES_SINGLETON_ID, stock, updatedBy },
+    update: { stock, updatedBy },
   });
   return toState(row);
 }

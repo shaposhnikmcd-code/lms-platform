@@ -2,7 +2,7 @@
 
 import { useSession } from 'next-auth/react';
 import { orderItemsBadge } from '@/lib/printOrderItems';
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   HiOutlineArrowPath,
@@ -173,6 +173,16 @@ export default function ManagerDashboardClient() {
   const [trackingDraft, setTrackingDraft] = useState('');
   const [hoveredRowId, setHoveredRowId] = useState<string | null>(null);
   const [, setSavingRowId] = useState<string | null>(null);
+  /// Що сталося з листом покупцеві після збереження накладної (`buyerEmail` з PATCH) —
+  /// коротка примітка під полем ТТН цього замовлення, зникає за кілька секунд.
+  const [buyerNotice, setBuyerNotice] = useState<{ id: string; status: string } | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showBuyerNotice = (id: string, status: unknown) => {
+    if (status !== 'sent' && status !== 'not_sent') return;
+    setBuyerNotice({ id, status });
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setBuyerNotice(null), 8000);
+  };
 
   useEffect(() => {
     if (status === 'unauthenticated') router.push('/');
@@ -240,7 +250,9 @@ export default function ManagerDashboardClient() {
         body: JSON.stringify({ id: selectedOrder.id, trackingNumber, managerNote }),
       });
       if (res.ok) {
+        const data = await res.json().catch(() => null);
         await fetchOrders();
+        showBuyerNotice(selectedOrder.id, data?.buyerEmail);
         handleCloseOrderModal();
       }
     } finally {
@@ -272,6 +284,7 @@ export default function ManagerDashboardClient() {
         const updated = data.order;
         setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, ...updated } : o)));
         setEditingTracking(null);
+        showBuyerNotice(id, data.buyerEmail);
       }
     } finally {
       setSavingRowId(null);
@@ -699,6 +712,7 @@ export default function ManagerDashboardClient() {
                           setEditingTracking={setEditingTracking}
                           setTrackingDraft={setTrackingDraft}
                           saveTracking={saveTracking}
+                          buyerNotice={buyerNotice?.id === order.id ? buyerNotice.status : null}
                           saveActualShipping={saveActualShipping}
                           saveNote={saveNote}
                         />
@@ -760,6 +774,7 @@ function OrderRow({
   setEditingTracking,
   setTrackingDraft,
   saveTracking,
+  buyerNotice,
   saveActualShipping,
   saveNote,
 }: {
@@ -775,6 +790,7 @@ function OrderRow({
   setEditingTracking: (v: string | null) => void;
   setTrackingDraft: (v: string) => void;
   saveTracking: (id: string) => void;
+  buyerNotice: string | null;
   saveActualShipping: (id: string, v: string) => void;
   saveNote: (id: string, v: string) => void;
 }) {
@@ -979,6 +995,13 @@ function OrderRow({
               {order.trackingNumber.length}
             </span>
           ) : null}
+          {buyerNotice && (
+            <p role="status" className={`mt-0.5 text-[10px] leading-tight ${
+              buyerNotice === 'sent' ? (dark ? 'text-emerald-400' : 'text-emerald-700') : (dark ? 'text-amber-300' : 'text-amber-700')
+            }`}>
+              {buyerNotice === 'sent' ? 'Лист покупцеві надіслано' : 'Лист покупцеві не надіслано'}
+            </p>
+          )}
         </div>
       </td>
 

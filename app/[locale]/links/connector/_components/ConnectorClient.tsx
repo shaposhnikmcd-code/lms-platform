@@ -7,6 +7,7 @@ import { IoArrowBack, IoCopyOutline } from 'react-icons/io5';
 import Image from 'next/image';
 import { useState } from 'react';
 import OrderForm from '@/components/connector/OrderForm';
+import StockNotifyForm, { type StockLabels } from '@/components/connector/StockNotifyForm';
 
 interface FormLabels {
   title: string;
@@ -81,6 +82,7 @@ interface Props {
     delivery: string;
     btnOrder: string;
     form: FormLabels;
+    stock: StockLabels;
     share: { title: string; copy: string; copied: string };
   };
   currency: string;
@@ -91,12 +93,14 @@ interface Props {
   salesPaused?: boolean;
   pausedLabel?: string;
   pausedNote?: string | null;
+  /// Залишок гри: число — скільки є, null / нема — не ведеться.
+  gameStock?: number | null;
 }
 
 const shareUrl = "https://www.uimp.com.ua/links/connector";
 const shareTitle = "Гра «Конектор» — психологічна гра для пар від UIMP";
 
-export default function ConnectorClient({ content, currency, price, oldPrice, gamePrice, salesPaused = false, pausedLabel, pausedNote }: Props) {
+export default function ConnectorClient({ content, currency, price, oldPrice, gamePrice, salesPaused = false, pausedLabel, pausedNote, gameStock = null }: Props) {
   const displayPrice = price ?? content.price;
   const [showOrderForm, setShowOrderForm] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -201,6 +205,18 @@ export default function ConnectorClient({ content, currency, price, oldPrice, ga
                   </button>
                   {pausedNote && <p className="text-[#003d30]/60 text-[11px] text-center mt-2 leading-snug">{pausedNote}</p>}
                 </>
+              ) : gameStock === 0 ? (
+                <div data-out-of-stock="true" className="flex flex-col items-center">
+                  <button
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    className="block w-full border border-[#003d30]/30 text-[#003d30]/70 py-3 rounded-lg font-bold text-sm text-center cursor-default"
+                  >
+                    {content.stock.none}
+                  </button>
+                  <StockNotifyForm productKey="connector" labels={content.stock} />
+                </div>
               ) : (
                 <button
                   onClick={() => setShowOrderForm(true)}
@@ -280,7 +296,7 @@ export default function ConnectorClient({ content, currency, price, oldPrice, ga
       )}
 
       {!salesPaused && (
-        <OrderForm isOpen={showOrderForm} onClose={() => setShowOrderForm(false)} labels={content.form} gamePrice={gamePrice} />
+        <OrderForm isOpen={showOrderForm} onClose={() => setShowOrderForm(false)} labels={content.form} gamePrice={gamePrice} gameStock={gameStock} stockLabels={content.stock} />
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { HiOutlinePauseCircle, HiOutlinePlayCircle } from 'react-icons/hi2';
 import type { Theme } from '../../_components/adminTheme';
 import { AdminPanel } from '../../_components/AdminShell';
@@ -17,6 +17,8 @@ import {
 /// для української, англійської та польської версій. Пише через
 /// `POST /api/admin/connector/sales`. Публічні сторінки читають стан на кожен
 /// запит (revalidate=0), тож зміна видна одразу.
+/// «В наявності, шт.» — залишок гри (порожньо — не ведеться); «чекають: N» — скільки людей
+/// лишили пошту, щоб дізнатись, коли гра зʼявиться (їм іде лист, щойно її знову можна купити).
 
 const LOCALE_TITLE: Record<ConnectorSalesLocale, string> = {
   uk: '🇺🇦 Українська',
@@ -32,6 +34,10 @@ const NOTE_PLACEHOLDER: Record<ConnectorSalesLocale, string> = {
 
 type Draft = Record<ConnectorSalesLocale, { label: string; note: string }>;
 
+const STOCK_MAX = 100000;
+
+type SalesResponse = { sales?: ConnectorSalesState; waiting?: number; backInStockQueued?: number; error?: string };
+
 function toDraft(s: ConnectorSalesState): Draft {
   return {
     uk: { label: s.texts.uk.label, note: s.texts.uk.note ?? '' },
@@ -46,6 +52,61 @@ export default function SalesPanel({ theme, initial }: { theme: Theme; initial: 
   const [draft, setDraft] = useState<Draft>(() => toDraft(initial));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [stockDraft, setStockDraft] = useState<string>(initial.stock === null ? '' : String(initial.stock));
+  /// Скільки людей чекає листа «знову в наявності»; null — ще не завантажено.
+  const [waiting, setWaiting] = useState<number | null>(null);
+
+  useEffect(() => {
+    fetch('/api/admin/connector/sales')
+      .then((r) => r.json())
+      .then((d: SalesResponse) => {
+        if (typeof d.waiting === 'number') setWaiting(d.waiting);
+      })
+      .catch(() => {});
+  }, []);
+
+  const stockDirty = stockDraft.trim() !== (sales.stock === null ? '' : String(sales.stock));
+
+  function backInStockText(n: number | undefined): string {
+    return n && n > 0 ? ` Лист «знову в наявності» надсилається ${n} ${n === 1 ? 'людині' : 'людям'}, які чекали.` : '';
+  }
+
+  async function saveStock() {
+    const t = stockDraft.trim();
+    const stock = t === '' ? null : Number(t);
+    if (stock !== null && (!Number.isInteger(stock) || stock < 0 || stock > STOCK_MAX)) {
+      setMsg({ ok: false, text: `В наявності — ціле число від 0 до ${STOCK_MAX} або порожньо (не вести)` });
+      return;
+    }
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch('/api/admin/connector/sales', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stock }),
+      });
+      const data = (await res.json().catch(() => ({}))) as SalesResponse;
+      if (!res.ok || !data.sales) {
+        setMsg({ ok: false, text: data.error ?? `Помилка ${res.status}` });
+        return;
+      }
+      setSales(data.sales);
+      setStockDraft(data.sales.stock === null ? '' : String(data.sales.stock));
+      if (typeof data.waiting === 'number') setWaiting(data.waiting);
+      setMsg({
+        ok: true,
+        text:
+          (data.sales.stock === null
+            ? 'Залишок гри не ведеться — продаж без обмежень.'
+            : `Залишок гри збережено: ${data.sales.stock} шт.`) + backInStockText(data.backInStockQueued),
+      });
+    } catch {
+      setMsg({ ok: false, text: 'Не вдалось зберегти — перевірте зʼєднання і спробуйте ще раз.' });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const dirty =
     sales.paused &&
@@ -66,18 +127,20 @@ export default function SalesPanel({ theme, initial }: { theme: Theme; initial: 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ paused, texts: draft }),
       });
-      const data = (await res.json().catch(() => ({}))) as { sales?: ConnectorSalesState; error?: string };
+      const data = (await res.json().catch(() => ({}))) as SalesResponse;
       if (!res.ok || !data.sales) {
         setMsg({ ok: false, text: data.error ?? `Помилка ${res.status}` });
         return;
       }
       setSales(data.sales);
       setDraft(toDraft(data.sales));
+      if (typeof data.waiting === 'number') setWaiting(data.waiting);
       setMsg({
         ok: true,
-        text: data.sales.paused
-          ? 'Продаж зупинено — на сайті замість кнопки «Замовити» показується ваш текст.'
-          : 'Продаж відновлено — кнопка «Замовити» знову на сайті.',
+        text:
+          (data.sales.paused
+            ? 'Продаж зупинено — на сайті замість кнопки «Замовити» показується ваш текст.'
+            : 'Продаж відновлено — кнопка «Замовити» знову на сайті.') + backInStockText(data.backInStockQueued),
       });
     } catch {
       setMsg({ ok: false, text: 'Не вдалось зберегти — перевірте зʼєднання і спробуйте ще раз.' });
@@ -124,6 +187,39 @@ export default function SalesPanel({ theme, initial }: { theme: Theme; initial: 
               {sales.updatedBy ? ` · ${sales.updatedBy}` : ''}
             </p>
           )}
+        </div>
+
+        <div>
+          <span className={labelCls}>В наявності, шт.</span>
+          <div className="flex items-center gap-2">
+            <input
+              aria-label="В наявності, шт."
+              inputMode="numeric"
+              value={stockDraft}
+              onChange={(e) => setStockDraft(e.target.value.replace(/[^\d]/g, ''))}
+              placeholder="порожньо — не вести"
+              className={`${inputCls} w-40 tabular-nums ${
+                sales.stock === 0 ? (dark ? '!border-rose-500/50 !text-rose-200' : '!border-rose-400 !text-rose-700') : ''
+              }`}
+            />
+            {stockDirty && (
+              <button type="button" disabled={busy} onClick={saveStock} className={secondaryBtn}>
+                Зберегти залишок
+              </button>
+            )}
+          </div>
+          <p className={`mt-1 text-[11px] ${dark ? 'text-slate-500' : 'text-stone-500'}`}>
+            {sales.stock === 0 ? (
+              <span className={`font-semibold ${dark ? 'text-rose-300' : 'text-rose-700'}`}>Немає в наявності — сайт не приймає замовлення гри</span>
+            ) : sales.stock === null ? (
+              'Залишок не ведеться'
+            ) : (
+              `Списується при кожному замовленні`
+            )}
+            {waiting !== null && waiting > 0 && (
+              <span className={dark ? 'text-amber-300' : 'text-amber-700'}> · чекають: {waiting}</span>
+            )}
+          </p>
         </div>
 
         <div className="flex items-end gap-2">

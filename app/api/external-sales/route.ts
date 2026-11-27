@@ -6,6 +6,7 @@ import { timingSafeEqualStr } from '@/lib/authTiming';
 import { provisionPayment } from '@/lib/paymentProvisioning';
 import { notifyManagers, isNotificationDelivered } from '@/lib/connectorNotifications';
 import { alertStuckPayments } from '@/lib/paymentAlerts';
+import { decrementGameStockForExternalSale } from '@/lib/printStock';
 
 /// Вхідний webhook від зовнішніх сайтів (зараз — персональний сайт Тетяни).
 /// Приймає факт успішної оплати й створює Payment або ConnectorOrder з source=TETYANA,
@@ -298,6 +299,10 @@ async function handleConnector(p: ConnectorSalePayload) {
     });
     throw new OrderRefConflictError(prefixedRef, detail);
   }
+
+  // Гра продана на іншому сайті — мінус одна з залишку (лише коли залишок ведеться),
+  // без відмови: гроші вже взяті, нижче нуля не опускаємо. Повтор вебхука сюди не доходить.
+  await decrementGameStockForExternalSale();
 
   // Замовлення прийшло вже ОПЛАЧЕНИМ, тож менеджерам потрібна та сама нотифікація
   // 'paid', що й з WFP-callback-у — інакше оплачена гра із зовнішнього сайту тихо

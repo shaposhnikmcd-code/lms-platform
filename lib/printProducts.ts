@@ -36,6 +36,8 @@ export interface PrintProductRow {
   pausedLabelPl: string | null;
   pausedNotePl: string | null;
   sortOrder: number;
+  /// Залишок, шт.; null — не ведеться (продаж без обмежень).
+  stock: number | null;
 }
 
 /// Те, що бачить одна мовна версія сайту.
@@ -49,6 +51,9 @@ export interface PrintProductPublic {
   paused: boolean;
   pausedLabel: string;
   pausedNote: string | null;
+  /// Залишок, шт.; null — не ведеться (продаж без обмежень), 0 — немає в наявності.
+  /// Сервер однаково перевіряє залишок при оформленні (`409 out_of_stock`).
+  stock: number | null;
 }
 
 function toLocale(locale: string): ConnectorSalesLocale {
@@ -76,6 +81,7 @@ export function printProductForLocale(p: PrintProductRow, locale: string): Print
     paused: p.paused,
     pausedLabel: label?.trim() || CONNECTOR_PAUSED_LABEL_DEFAULT[loc],
     pausedNote: note?.trim() || null,
+    stock: p.stock,
   };
 }
 

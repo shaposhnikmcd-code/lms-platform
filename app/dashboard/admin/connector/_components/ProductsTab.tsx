@@ -8,6 +8,8 @@ import { AdminPanel } from '../../_components/AdminShell';
 /// Вкладка «Товари» в адмінці Конектора: каталог «Поліграфія» (наліпки тощо), який
 /// продається на сторінці /games поруч із грою. Адмін додає товар, міняє назву, опис,
 /// ціну й фото, ховає товар із сайту або зупиняє його продаж зі своїм текстом.
+/// «В наявності, шт.» — залишок (порожньо — не ведеться); «чекають: N» — скільки людей
+/// лишили пошту, щоб дізнатись, коли товар зʼявиться.
 /// Пише через `/api/admin/print-products`, фото вантажить через `/api/upload`.
 
 interface Product {
@@ -29,14 +31,20 @@ interface Product {
   pausedNoteEn: string | null;
   pausedLabelPl: string | null;
   pausedNotePl: string | null;
+  /// Залишок, шт.; null — не ведеться.
+  stock: number | null;
+  /// Скільки людей чекає листа «знову в наявності».
+  waiting: number;
 }
 
-type Draft = Omit<Product, 'id' | 'slug' | 'price'> & { price: string };
+type Draft = Omit<Product, 'id' | 'slug' | 'price' | 'stock' | 'waiting'> & { price: string; stock: string };
+
+const STOCK_MAX = 100000;
 
 const EMPTY: Draft = {
   titleUk: '', titleEn: '', titlePl: '',
   descriptionUk: '', descriptionEn: '', descriptionPl: '',
-  price: '', images: [], active: true, paused: false,
+  price: '', stock: '', images: [], active: true, paused: false,
   pausedLabel: '', pausedNote: '', pausedLabelEn: '', pausedNoteEn: '', pausedLabelPl: '', pausedNotePl: '',
 };
 
@@ -44,7 +52,7 @@ function toDraft(p: Product): Draft {
   return {
     titleUk: p.titleUk, titleEn: p.titleEn ?? '', titlePl: p.titlePl ?? '',
     descriptionUk: p.descriptionUk, descriptionEn: p.descriptionEn ?? '', descriptionPl: p.descriptionPl ?? '',
-    price: String(p.price), images: p.images, active: p.active, paused: p.paused,
+    price: String(p.price), stock: p.stock === null ? '' : String(p.stock), images: p.images, active: p.active, paused: p.paused,
     pausedLabel: p.pausedLabel ?? '', pausedNote: p.pausedNote ?? '',
     pausedLabelEn: p.pausedLabelEn ?? '', pausedNoteEn: p.pausedNoteEn ?? '',
     pausedLabelPl: p.pausedLabelPl ?? '', pausedNotePl: p.pausedNotePl ?? '',
@@ -63,6 +71,18 @@ export default function ProductsTab({ theme }: { theme: Theme }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   /// id товару, який редагується; 'new' — форма нового товару; null — усе згорнуто.
   const [openId, setOpenId] = useState<string | null>(null);
+  /// Повідомлення після збереження (напр. «лист про наявність іде N людям»).
+  const [notice, setNotice] = useState<string | null>(null);
+
+  function handleSaved(list: Product[], backInStockQueued: number) {
+    setProducts(list);
+    setOpenId(null);
+    setNotice(
+      backInStockQueued > 0
+        ? `Товар знову в наявності — лист надсилається ${backInStockQueued} ${backInStockQueued === 1 ? 'людині' : 'людям'}, які чекали.`
+        : null,
+    );
+  }
 
   useEffect(() => {
     fetch('/api/admin/print-products')
@@ -102,12 +122,14 @@ export default function ProductsTab({ theme }: { theme: Theme }) {
         )}
       </div>
 
+      {notice && <p className={`text-[12px] ${dark ? 'text-emerald-300' : 'text-emerald-700'}`}>{notice}</p>}
+
       {openId === 'new' && (
         <ProductEditor
           theme={theme}
           product={null}
           onCancel={() => setOpenId(null)}
-          onSaved={(list) => { setProducts(list); setOpenId(null); }}
+          onSaved={handleSaved}
         />
       )}
 
@@ -122,7 +144,7 @@ export default function ProductsTab({ theme }: { theme: Theme }) {
             theme={theme}
             product={p}
             onCancel={() => setOpenId(null)}
-            onSaved={(list) => { setProducts(list); setOpenId(null); }}
+            onSaved={handleSaved}
           />
         ) : (
           <AdminPanel key={p.id} theme={theme} padding="px-4 py-3">
@@ -133,7 +155,13 @@ export default function ProductsTab({ theme }: { theme: Theme }) {
               </div>
               <div className="min-w-0 flex-1">
                 <p className={`text-[14px] font-semibold truncate ${dark ? 'text-slate-100' : 'text-stone-900'}`}>{p.titleUk}</p>
-                <p className={`text-[12px] tabular-nums ${muted}`}>{p.price.toLocaleString()} ₴ · фото: {p.images.length}</p>
+                <p className={`text-[12px] tabular-nums ${muted}`}>
+                  {p.price.toLocaleString()} ₴ · фото: {p.images.length} ·{' '}
+                  <StockLabel dark={dark} stock={p.stock} />
+                  {p.waiting > 0 && (
+                    <span className={dark ? 'text-amber-300' : 'text-amber-700'}> · чекають: {p.waiting}</span>
+                  )}
+                </p>
               </div>
               <StatusPill dark={dark} product={p} />
               <button
@@ -153,6 +181,19 @@ export default function ProductsTab({ theme }: { theme: Theme }) {
   );
 }
 
+/// Залишок у рядку списку: 0 — виділено червоним (товару немає, сайт не приймає замовлення).
+function StockLabel({ dark, stock }: { dark: boolean; stock: number | null }) {
+  if (stock === null) return <span>залишок не ведеться</span>;
+  if (stock === 0) {
+    return (
+      <span className={`px-1.5 py-0.5 rounded font-semibold ${dark ? 'bg-rose-500/15 text-rose-200' : 'bg-rose-50 text-rose-700'}`}>
+        в наявності: 0
+      </span>
+    );
+  }
+  return <span>в наявності: {stock.toLocaleString()}</span>;
+}
+
 function StatusPill({ dark, product }: { dark: boolean; product: Product }) {
   const state = !product.active ? 'hidden' : product.paused ? 'paused' : 'open';
   const cls = {
@@ -170,7 +211,7 @@ function ProductEditor({
   theme: Theme;
   product: Product | null;
   onCancel: () => void;
-  onSaved: (list: Product[]) => void;
+  onSaved: (list: Product[], backInStockQueued: number) => void;
 }) {
   const dark = theme === 'dark';
   const [d, setD] = useState<Draft>(() => (product ? toDraft(product) : EMPTY));
@@ -216,17 +257,23 @@ function ProductEditor({
     const price = Number(d.price);
     if (!d.titleUk.trim()) { setError('Вкажіть назву українською'); return; }
     if (!Number.isInteger(price) || price < 1) { setError('Вкажіть ціну — ціле число гривень'); return; }
+    const stockText = d.stock.trim();
+    const stock = stockText === '' ? null : Number(stockText);
+    if (stock !== null && (!Number.isInteger(stock) || stock < 0 || stock > STOCK_MAX)) {
+      setError(`В наявності — ціле число від 0 до ${STOCK_MAX} або порожньо (не вести)`);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const res = await fetch('/api/admin/print-products', {
         method: product ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...(product ? { id: product.id } : {}), ...d, price }),
+        body: JSON.stringify({ ...(product ? { id: product.id } : {}), ...d, price, stock }),
       });
-      const data = (await res.json().catch(() => ({}))) as { products?: Product[]; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { products?: Product[]; backInStockQueued?: number; error?: string };
       if (!res.ok || !data.products) { setError(data.error ?? `Помилка ${res.status}`); return; }
-      onSaved(data.products);
+      onSaved(data.products, data.backInStockQueued ?? 0);
     } catch {
       setError('Не вдалось зберегти — перевірте зʼєднання і спробуйте ще раз.');
     } finally {
@@ -280,6 +327,22 @@ function ProductEditor({
             onChange={(e) => set('price', e.target.value.replace(/[^\d]/g, ''))}
             placeholder="150"
           />
+        </div>
+        <div>
+          <label className={labelCls}>В наявності, шт.</label>
+          <input
+            aria-label="В наявності"
+            inputMode="numeric"
+            className={`${inputCls} w-40 tabular-nums`}
+            value={d.stock}
+            onChange={(e) => set('stock', e.target.value.replace(/[^\d]/g, ''))}
+            placeholder="порожньо — не вести"
+          />
+          {product && product.waiting > 0 && (
+            <p className={`mt-1 text-[11px] ${dark ? 'text-amber-300' : 'text-amber-700'}`}>
+              чекають: {product.waiting} — отримають лист, щойно товар знову можна буде купити
+            </p>
+          )}
         </div>
         <label className={`inline-flex items-center gap-2 text-[13px] cursor-pointer ${dark ? 'text-slate-200' : 'text-stone-800'}`}>
           <input type="checkbox" checked={d.active} onChange={(e) => set('active', e.target.checked)} className="w-4 h-4 accent-amber-600" />

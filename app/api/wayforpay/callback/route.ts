@@ -30,6 +30,8 @@ import { removeSubscriptionAutopay, recordAutopayRemoveOutcome } from '@/lib/yea
 import { archiveDuplicatePendingSubscriptions } from '@/lib/yearlyProgramDedup';
 import { CALLBACK_LOG_SUB_ACTION_PREFIX } from '@/lib/yearlyProgramIssues';
 import { notifyManagers as notifyConnectorManagers, isNotificationDelivered as isConnectorNotificationDelivered } from '@/lib/connectorNotifications';
+import { reReserveAfterLatePayment, releaseOrderStockByReference } from '@/lib/printStock';
+import { sendConnectorOrderPaidEmail } from '@/lib/connectorBuyerEmails';
 
 /// Логін мерчанта WayForPay з тіла callback-у — того, чиїм секретом уже перевірено підпис.
 /// Саме він пишеться в `Payment.wfpMerchantAccount`: після переходу на новий мерчант
@@ -191,6 +193,12 @@ export async function POST(req: NextRequest) {
             actions.push(`skip:${skipReason}`);
             console.log('ℹ️ Конектор уже завершений (claim lost), пропускаю:', orderReference, prevStatus);
           } else {
+            // Оплата прийшла вже після повернення резерву залишку (30 хв без оплати чи
+            // відмова банку): списуємо знову; не вийшло — замовлення однаково PAID, а в
+            // `managerNote` — «перевірте наявність». Гроші через залишок не губимо. Не кидає.
+            const stockCheck = await reReserveAfterLatePayment(orderReference!);
+            if (stockCheck.result !== 'not_needed') actions.push(`connector:stock_${stockCheck.result}`);
+
             // Гроші фіксуємо завжди. Якщо сума розійшлась — замовлення все одно PAID, але
             // і в нотифікації менеджерам, і в самому рядку замовлення (`managerNote`) має
             // стояти явне «не відправляти»: у списку замовлень видно суму З БД, а не
@@ -241,7 +249,9 @@ export async function POST(req: NextRequest) {
               // бачив «оплачено, менеджерам не сказано» та слав ДРУГЕ повідомлення про ту
               // саму гру. Помилки й далі не валять callback: усе в try/catch.
               try {
-                const notifyResult = await notifyConnectorManagers('paid', paidOrder, { warning: mismatchWarning });
+                const notifyResult = await notifyConnectorManagers('paid', paidOrder, {
+                  warning: [mismatchWarning, stockCheck.warning].filter(Boolean).join('\n') || null,
+                });
                 if (isConnectorNotificationDelivered(notifyResult)) {
                   await prisma.connectorOrder.update({
                     where: { id: paidOrder.id },
@@ -254,6 +264,23 @@ export async function POST(req: NextRequest) {
               } catch (e) {
                 console.error('[wfp callback] connector notifyManagers failed:', e);
                 actions.push('connector:notify_failed');
+              }
+
+              // Лист покупцеві «замовлення прийнято». Сюди потрапляє лише переможець claim-у
+              // вище, тож повторний callback листа не дублює. При розбіжності суми не шлемо —
+              // замовлення «не відправляти до з'ясування».
+              if (!mismatchWarning) {
+                try {
+                  const buyerItems = await prisma.connectorOrderItem.findMany({
+                    where: { orderId: paidOrder.id },
+                    select: { productId: true, title: true, quantity: true },
+                  });
+                  const buyerMail = await sendConnectorOrderPaidEmail({ ...paidOrder, items: buyerItems });
+                  actions.push(buyerMail.sent ? 'connector:buyer_email_sent' : buyerMail.skipped ? 'connector:buyer_email_skipped' : 'connector:buyer_email_failed');
+                } catch (e) {
+                  console.error('[wfp callback] connector buyer email failed:', e);
+                  actions.push('connector:buyer_email_failed');
+                }
               }
             }
           }
@@ -448,6 +475,13 @@ export async function POST(req: NextRequest) {
         });
         if (failFlip.count > 0) {
           actions.push('connector:failed');
+          // Відмова банку — списаний під замовлення залишок повертаємо одразу (рівно один
+          // раз: claim через `stockReleasedAt`). Збій не валить callback.
+          try {
+            if (await releaseOrderStockByReference(orderReference!)) actions.push('connector:stock_released');
+          } catch (e) {
+            console.error('[wfp callback] connector stock release failed:', e);
+          }
         } else {
           const existingOrder = await prisma.connectorOrder.findUnique({
             where: { orderReference: orderReference! },

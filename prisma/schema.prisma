@@ -535,6 +535,12 @@ model ConnectorOrder {
   /// Позиції замовлення (товар × кількість). Порожньо в замовленнях, створених до
   /// появи каталогу «Поліграфія» і в зовнішніх продажах — це означає «1 × Конектор».
   items              ConnectorOrderItem[]
+  /// Коли під це замовлення списано залишок (`PrintProduct.stock` / `ConnectorSalesSetting.stock`).
+  /// NULL — нічого не списувалось (залишок не ведеться або замовлення старе).
+  stockReservedAt    DateTime?
+  /// Коли списаний залишок повернуто (відмова WFP або неоплата за 30 хв). Ставиться
+  /// атомарно рівно один раз — це і є «claim» повернення (`lib/printStock.ts`).
+  stockReleasedAt    DateTime?
 
   @@index([paymentStatus])
   @@index([orderStatus])
@@ -585,12 +591,33 @@ model PrintProduct {
   pausedLabelPl String?
   pausedNotePl  String?
   sortOrder     Int      @default(0)
+  /// Залишок, шт. NULL — не ведеться (продаж без обмежень). Не менше 0 — CHECK у базі
+  /// (`PrintProduct_stock_nonnegative`, міграція print_stock). Списується атомарно при
+  /// оформленні замовлення (`lib/printStock.ts`).
+  stock         Int?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   updatedBy     String?
   orderItems    ConnectorOrderItem[]
 
   @@index([active, sortOrder])
+}
+
+/// «Повідомити, коли зʼявиться»: людина лишила пошту, коли залишок товару був 0.
+/// `productId = null` — гра «Конектор». Коли адмін знову робить товар доступним —
+/// усім несповіщеним іде лист, `notifiedAt` ставиться атомарно ДО відправки.
+/// `pendingKey` = «<товар>|<пошта>», поки підписка чекає, і NULL після сповіщення:
+/// унікальність (пошта, товар) серед ще не сповіщених без часткового індексу.
+model PrintStockSubscription {
+  id         String    @id @default(cuid())
+  email      String
+  productId  String?
+  locale     String    @default("uk")
+  createdAt  DateTime  @default(now())
+  notifiedAt DateTime?
+  pendingKey String?   @unique
+
+  @@index([productId, notifiedAt])
 }
 
 model ConnectorOrderTrackingLog {
@@ -1352,6 +1379,8 @@ model ConnectorSalesSetting {
   pausedNoteEn  String?
   pausedLabelPl String?
   pausedNotePl  String?
+  /// Залишок гри, шт. NULL — не ведеться (продаж без обмежень). Не менше 0 — CHECK у базі.
+  stock       Int?
   updatedBy   String?
   updatedAt   DateTime @updatedAt
 }

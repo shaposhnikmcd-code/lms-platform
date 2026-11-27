@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import prisma from '@/lib/prisma';
 import { isAdmin, getAdminActor } from '@/lib/adminAuth';
 import { revalidateLocalized } from '@/lib/revalidatePaths';
@@ -9,6 +9,17 @@ import {
   PRINT_IMAGES_MAX,
 } from '@/lib/printProducts';
 import { CONNECTOR_PAUSED_LABEL_MAX, CONNECTOR_PAUSED_NOTE_MAX } from '@/lib/connectorSales';
+import {
+  PRINT_STOCK_MAX,
+  isStockAvailable,
+  parseAdminStock,
+  sendBackInStockEmails,
+  waitingCount,
+  waitingCountsByProduct,
+} from '@/lib/printStock';
+
+/// Розсилка «знову в наявності» йде після відповіді (`after`), з паузами між листами.
+export const maxDuration = 60;
 
 /// Каталог «Поліграфія» в адмінці (вкладка «Товари» на /dashboard/admin/connector). Лише ADMIN.
 /// GET   — усі товари (включно з прихованими).
@@ -16,6 +27,10 @@ import { CONNECTOR_PAUSED_LABEL_MAX, CONNECTOR_PAUSED_NOTE_MAX } from '@/lib/con
 /// PATCH — змінити товар за `id` (передаються лише поля, які міняються).
 /// Видалення немає свідомо: товар ховають з сайту (`active=false`), щоб історія
 /// замовлень не втрачала посилання на нього.
+/// `stock` — «В наявності, шт.»: ціле 0…100000 або null/'' (не вести). У списку кожен товар
+/// має ще `waiting` — скільки людей чекає листа «знову в наявності».
+/// Після збереження, якщо товар можна купити, а на нього хтось чекає, — усім чекаючим
+/// іде лист (у відповіді `backInStockQueued` = скільки).
 
 type Clean = string | null | 'invalid';
 
@@ -119,6 +134,11 @@ function parseFields(body: Body, partial: boolean): { data: Record<string, unkno
     if (v === 'invalid') return { error: `Пояснення — до ${CONNECTOR_PAUSED_NOTE_MAX} символів` };
     data[k] = v;
   }
+  if (has('stock')) {
+    const v = parseAdminStock(body.stock);
+    if (v === 'invalid') return { error: `В наявності — ціле число від 0 до ${PRINT_STOCK_MAX} або порожньо (не вести)` };
+    data.stock = v;
+  }
   if (has('sortOrder')) {
     const n = body.sortOrder;
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > 100000) return { error: 'Порядок — ціле число' };
@@ -128,7 +148,21 @@ function parseFields(body: Body, partial: boolean): { data: Record<string, unkno
 }
 
 async function listProducts() {
-  return prisma.printProduct.findMany({ orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] });
+  const [rows, waiting] = await Promise.all([
+    prisma.printProduct.findMany({ orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
+    waitingCountsByProduct(),
+  ]);
+  return rows.map((r) => ({ ...r, waiting: waiting[r.id] ?? 0 }));
+}
+
+/// Товар знову можна купити, а на нього чекають — розсилка після відповіді адміну.
+/// Повернення резерву сюди не веде: розсилку запускає лише збереження в адмінці.
+async function queueBackInStock(id: string): Promise<number> {
+  const p = await prisma.printProduct.findUnique({ where: { id }, select: { stock: true, paused: true, active: true } });
+  if (!p || !isStockAvailable(p)) return 0;
+  const n = await waitingCount(id);
+  if (n > 0) after(() => sendBackInStockEmails(id).then(() => undefined));
+  return n;
 }
 
 export async function GET(req: NextRequest) {
@@ -175,5 +209,6 @@ export async function PATCH(req: NextRequest) {
   const actor = (await getAdminActor(req))?.email ?? null;
   await prisma.printProduct.update({ where: { id }, data: { ...parsed.data, updatedBy: actor } });
   revalidateLocalized('/games');
-  return NextResponse.json({ products: await listProducts() });
+  const backInStockQueued = await queueBackInStock(id);
+  return NextResponse.json({ products: await listProducts(), backInStockQueued });
 }

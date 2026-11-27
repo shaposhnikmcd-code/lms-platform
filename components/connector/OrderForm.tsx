@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useRef, useMemo } from 'react';
+import { useState, useRef, useMemo, useEffect } from 'react';
+import { PRINT_ORDER_KEY, GAME_ORDER_KEY, ORDER_MAX_QTY, itemLimit, readOrder, patchOrder, clearOrder } from './orderPersist';
+import { DEFAULT_STOCK_LABELS, type StockLabels } from './StockNotifyForm';
 import { useSession } from 'next-auth/react';
 import { FaTimes, FaShoppingCart, FaEnvelope, FaUser, FaMinus, FaPlus } from 'react-icons/fa';
 import UkraineDelivery from './_components/UkraineDelivery';
@@ -86,10 +88,11 @@ export interface OrderCatalogItem {
   key: string;
   title: string;
   price: number;
+  /// Залишок: число — скільки є, null / нема — не ведеться. Товар із 0 у каталог не кладуть.
+  stock?: number | null;
 }
 
 const CONNECTOR_KEY = 'connector';
-const ITEM_MAX_QTY = 20;
 
 interface OrderFormProps {
   isOpen: boolean;
@@ -102,6 +105,12 @@ interface OrderFormProps {
   catalog?: OrderCatalogItem[];
   /// Початкова кількість по ключах; не передано — 1 × перший товар каталогу.
   initialItems?: Record<string, number>;
+  /// Склад змінили всередині форми — щоб сторінка (кошик) не розійшлась із формою.
+  onQuantitiesChange?: (items: Record<string, number>) => void;
+  /// Залишок гри (коли `catalog` не передано). null / нема — не ведеться.
+  gameStock?: number | null;
+  /// Тексти залишків; не передано — українські запасні.
+  stockLabels?: StockLabels;
 }
 
 const GAME_PRICE_FALLBACK = 1099;
@@ -165,8 +174,9 @@ const defaultLabels: FormLabels = {
   nameFullError: "Введіть повне ПІБ: Прізвище Ім'я По батькові",
 };
 
-export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog, initialItems }: OrderFormProps) {
+export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog, initialItems, onQuantitiesChange, gameStock, stockLabels }: OrderFormProps) {
   const l = labels ?? defaultLabels;
+  const sl = stockLabels ?? DEFAULT_STOCK_LABELS;
   const resolvedGamePrice = typeof gamePrice === 'number' && gamePrice > 0 ? gamePrice : GAME_PRICE_FALLBACK;
   const { data: session } = useSession();
   const sessionRole = (session?.user as any)?.role;
@@ -213,21 +223,93 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
 
   const euCityDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const items: OrderCatalogItem[] = useMemo(
-    () => (catalog && catalog.length > 0 ? catalog : [{ key: CONNECTOR_KEY, title: l.gameLabel, price: resolvedGamePrice }]),
-    [catalog, l.gameLabel, resolvedGamePrice],
+  const allItems: OrderCatalogItem[] = useMemo(
+    () => (catalog && catalog.length > 0 ? catalog : [{ key: CONNECTOR_KEY, title: l.gameLabel, price: resolvedGamePrice, stock: gameStock ?? null }]),
+    [catalog, l.gameLabel, resolvedGamePrice, gameStock],
   );
+  /// Свіжіший за сторінку залишок: після 409 `out_of_stock` сервер сказав, скільки лишилось.
+  const [liveStock, setLiveStock] = useState<Record<string, number>>({});
+  const stockOf = (it: OrderCatalogItem): number | null => liveStock[it.key] ?? it.stock ?? null;
+  /// Товар без залишку (0) у формі зникає, як і товар на паузі.
+  const items = allItems.filter((it) => stockOf(it) !== 0);
   const [quantities, setQuantities] = useState<Record<string, number>>(() => {
     const init: Record<string, number> = {};
-    for (const it of items) {
+    let total = 0;
+    for (const it of allItems) {
       const q = initialItems?.[it.key];
-      if (typeof q === 'number' && q > 0) init[it.key] = Math.min(ITEM_MAX_QTY, Math.floor(q));
+      if (typeof q !== 'number' || q <= 0) continue;
+      const qty = Math.min(itemLimit(it.stock), Math.floor(q), ORDER_MAX_QTY - total);
+      if (qty > 0) { init[it.key] = qty; total += qty; }
     }
-    if (Object.keys(init).length === 0 && items[0]) init[items[0].key] = 1;
+    if (Object.keys(init).length === 0) {
+      const first = allItems.find((it) => it.stock !== 0);
+      if (first) init[first.key] = 1;
+    }
     return init;
   });
-  const changeQty = (key: string, delta: number) =>
-    setQuantities((prev) => ({ ...prev, [key]: Math.max(0, Math.min(ITEM_MAX_QTY, (prev[key] ?? 0) + delta)) }));
+  /// Єдина позиція (лише гра): її кількість не падає нижче 1, рядок завжди видно.
+  const solo = items.length <= 1;
+  const totalQty = items.reduce((sum, it) => sum + (quantities[it.key] ?? 0), 0);
+  const canAdd = (it: OrderCatalogItem) => (quantities[it.key] ?? 0) < itemLimit(stockOf(it)) && totalQty < ORDER_MAX_QTY;
+  const changeQty = (key: string, delta: number) => {
+    const it = items.find((x) => x.key === key);
+    if (!it) return;
+    if (delta > 0 && !canAdd(it)) return;
+    const qty = Math.max(solo ? 1 : 0, (quantities[key] ?? 0) + delta);
+    const next = { ...quantities, [key]: qty };
+    if (qty === 0) delete next[key];
+    setQuantities(next);
+    onQuantitiesChange?.(next);
+  };
+  /// «Поки ви оформлювали…»: що саме купили раніше (рядки для показу над складом).
+  const [raceNotice, setRaceNotice] = useState<string[]>([]);
+  const [raceFocus, setRaceFocus] = useState(0);
+  const raceRef = useRef<HTMLDivElement | null>(null);
+  /// Після 409 вікно лишається прокрученим до кнопки оплати: підводимо до повідомлення
+  /// (найближчий прокручуваний предок — оверлей форми) і віддаємо йому фокус для читача екрана.
+  useEffect(() => {
+    if (raceFocus === 0) return;
+    const el = raceRef.current;
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.focus({ preventScroll: true });
+  }, [raceFocus]);
+
+  /// Поля форми переживають F5: читаємо після монтування (не в useState — форма в SSR
+  /// на /links/connector), пишемо лише коли відновлення вже відбулось.
+  const persistKey = catalog ? PRINT_ORDER_KEY : GAME_ORDER_KEY;
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    const str = (v: unknown) => (typeof v === 'string' ? v : '');
+    type Bag = Record<string, string | boolean | undefined>;
+    const saved = readOrder(persistKey)?.form as { formData?: Bag; phoneCountry?: string; courierAddress?: Bag; deliveryType?: string; selectedCityRef?: string } | undefined;
+    if (saved && typeof saved === 'object') {
+      const fd = saved.formData ?? {};
+      const country = str(fd.country) || 'UA';
+      setFormData({
+        email: str(fd.email), fullName: str(fd.fullName), phone: str(fd.phone),
+        country, city: str(fd.city), postOffice: str(fd.postOffice), callMe: fd.callMe === true,
+      });
+      setPhoneCountry(str(saved.phoneCountry) || 'UA');
+      const ca = saved.courierAddress ?? {};
+      setCourierAddress({ street: str(ca.street), building: str(ca.building), corpus: str(ca.corpus), apartment: str(ca.apartment) });
+      const dt = saved.deliveryType === 'courier' ? 'courier' : 'warehouse';
+      setDeliveryType(dt);
+      const cityRef = str(saved.selectedCityRef);
+      setSelectedCityRef(cityRef);
+      if (cityRef && country === 'UA' && (dt === 'courier' || str(fd.postOffice))) {
+        calculateDeliveryCost(cityRef, dt);
+      }
+    }
+    setRestored(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!restored) return;
+    patchOrder(persistKey, {
+      form: { formData, phoneCountry, courierAddress, deliveryType, selectedCityRef },
+    });
+  }, [restored, persistKey, formData, phoneCountry, courierAddress, deliveryType, selectedCityRef]);
 
   const isUkraine = formData.country === 'UA';
   const baseGamePrice = isAdmin ? ADMIN_TEST_PRICE : resolvedGamePrice;
@@ -422,6 +504,7 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
     if (chosen.length === 0) return;
     setIsSubmitting(true);
     setSubmitStatus(null);
+    setRaceNotice([]);
     try {
       const selectedCountry = ALL_COUNTRIES.find(c => c.code === formData.country);
       const deliveryAddress = deliveryType === 'courier' ? buildCourierAddress() : formData.postOffice;
@@ -444,6 +527,32 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
           items: chosen.map((it) => ({ productId: it.key, quantity: quantities[it.key] })),
         }),
       });
+      if (orderRes.status === 409) {
+        const conflict = await orderRes.json().catch(() => null);
+        if (conflict?.error === 'out_of_stock' && Array.isArray(conflict.items)) {
+          const avail: Record<string, number> = {};
+          const lines: string[] = [];
+          for (const s of conflict.items as { productId: string; available: number }[]) {
+            if (typeof s?.productId !== 'string' || typeof s.available !== 'number') continue;
+            const available = Math.max(0, Math.floor(s.available));
+            avail[s.productId] = available;
+            const it = allItems.find((x) => x.key === s.productId);
+            if (it) lines.push(sl.racedItem.replace('{title}', it.title).replace('{n}', String(available)));
+          }
+          const next = { ...quantities };
+          for (const [k, available] of Object.entries(avail)) {
+            if (k in next) next[k] = Math.min(next[k], available);
+          }
+          setLiveStock((prev) => ({ ...prev, ...avail }));
+          for (const k of Object.keys(next)) if (next[k] <= 0) delete next[k];
+          setQuantities(next);
+          onQuantitiesChange?.(next);
+          setRaceNotice(lines.length > 0 ? lines : [sl.noMore]);
+          setRaceFocus((n) => n + 1);
+          setIsSubmitting(false);
+          return;
+        }
+      }
       if (!orderRes.ok) throw new Error('Order save error');
       const orderData = await orderRes.json();
       const orderReference = orderData.orderReference as string;
@@ -478,6 +587,8 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
         }
       });
       document.body.appendChild(form);
+      // Перехід до оплати — збережене замовлення більше не потрібне.
+      clearOrder(persistKey);
       form.submit();
     } catch (error) {
       console.error('Payment error:', error);
@@ -512,24 +623,32 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
 
               {/* Склад замовлення: товар × кількість. Усе їде однією посилкою. */}
               <div data-order-items>
+                {raceNotice.length > 0 && (
+                  <div ref={raceRef} tabIndex={-1} role="alert" data-stock-race className="outline-none mb-3 rounded-lg border border-[#D4A843]/50 bg-[#D4A843]/10 px-4 py-3 text-sm text-[#6B4F12]">
+                    {sl.raced.replace('{list}', raceNotice.join('; '))}
+                  </div>
+                )}
                 <p className="block text-sm font-medium text-gray-700 mb-2">{l.itemsTitle ?? 'Ваше замовлення'}</p>
                 <div className="border border-gray-200 rounded-xl divide-y divide-gray-100">
-                  {items.map((it) => {
+                  {items.filter((it) => solo || (quantities[it.key] ?? 0) > 0).map((it) => {
                     const q = quantities[it.key] ?? 0;
+                    const stock = stockOf(it);
+                    const atStock = stock !== null && q >= stock;
                     return (
                       <div key={it.key} className="flex items-center justify-between gap-3 px-4 py-3">
                         <div className="min-w-0">
                           <p className={`text-sm font-medium ${q > 0 ? 'text-[#1C3A2E]' : 'text-gray-400'}`}>{it.title}</p>
                           <p className="text-xs text-gray-500">{`${unitPrice(it)} ${l.currency ?? 'грн'}`}</p>
+                          {atStock && <p className="text-xs text-[#8A6A1F]" data-stock-limit>{sl.noMore}</p>}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <button type="button" onClick={() => changeQty(it.key, -1)} disabled={q === 0}
+                          <button type="button" onClick={() => changeQty(it.key, -1)} disabled={q <= (solo ? 1 : 0)}
                             aria-label={`${it.title}: −1`}
                             className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:border-[#D4A017] hover:text-[#1C3A2E] transition-colors disabled:opacity-40 disabled:hover:border-gray-200">
                             <FaMinus size={11} />
                           </button>
                           <span className="w-7 text-center text-base font-semibold tabular-nums text-[#1C3A2E]" aria-live="polite">{q}</span>
-                          <button type="button" onClick={() => changeQty(it.key, 1)} disabled={q >= ITEM_MAX_QTY}
+                          <button type="button" onClick={() => changeQty(it.key, 1)} disabled={!canAdd(it)} title={atStock ? sl.noMore : undefined}
                             aria-label={`${it.title}: +1`}
                             className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:border-[#D4A017] hover:text-[#1C3A2E] transition-colors disabled:opacity-40 disabled:hover:border-gray-200">
                             <FaPlus size={11} />

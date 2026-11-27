@@ -8,6 +8,8 @@ import { notifyManagers } from '@/lib/connectorNotifications';
 import { getConnectorPricing } from '@/lib/connectorPricing';
 import { getConnectorSalesState } from '@/lib/connectorSales';
 import { checkRateLimit } from '@/lib/ratelimit';
+import { reserveStock, OutOfStockError, releaseExpiredStockReservations } from '@/lib/printStock';
+import { sendConnectorTrackingEmail, shouldSendTrackingEmail } from '@/lib/connectorBuyerEmails';
 import {
   CONNECTOR_ITEM_KEY,
   CONNECTOR_ITEM_TITLE,
@@ -223,25 +225,58 @@ export async function POST(req: NextRequest) {
     // orderReference генерується server-side щоб не довіряти клієнту
     const orderReference = `connector_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
 
-    const order = await prisma.connectorOrder.create({
-      data: {
-        orderReference,
-        email: emailV,
-        fullName: fullNameV,
-        phone: phoneV,
-        city: cityV,
-        postOffice: postOfficeV,
-        amount: finalAmount,
-        /// Ціна однієї гри; null — у замовленні гри немає (лише товари каталогу).
-        gamePrice: connectorQty > 0 ? finalGamePrice : null,
-        shippingCost: finalShippingCost,
-        items: { create: orderItems },
-        callMe: callMe || false,
-        paymentStatus: 'PENDING',
-        orderStatus: 'NEW',
-      },
-      include: { items: true },
-    });
+    // Залишок покинутих (неоплачених за 30 хв) замовлень повертаємо ДО списання, інакше
+    // покупець отримав би «немає в наявності» через чужу незавершену оплату.
+    await releaseExpiredStockReservations({ force: true }).catch((e) =>
+      console.error('[connector POST] stock release failed:', e),
+    );
+
+    // Списання залишку і створення замовлення — одна транзакція: не вистачило хоч одного
+    // товару — нічого не списано і замовлення немає. Адмін/менеджер списує так само.
+    let order;
+    try {
+      order = await prisma.$transaction(async (tx) => {
+        const { shortages, tracked } = await reserveStock(
+          tx,
+          [...wanted].map(([key, quantity]) => ({ key, quantity })),
+        );
+        if (shortages.length > 0) throw new OutOfStockError(shortages);
+        return tx.connectorOrder.create({
+          data: {
+            orderReference,
+            email: emailV,
+            fullName: fullNameV,
+            phone: phoneV,
+            city: cityV,
+            postOffice: postOfficeV,
+            amount: finalAmount,
+            /// Ціна однієї гри; null — у замовленні гри немає (лише товари каталогу).
+            gamePrice: connectorQty > 0 ? finalGamePrice : null,
+            shippingCost: finalShippingCost,
+            items: { create: orderItems },
+            callMe: callMe || false,
+            paymentStatus: 'PENDING',
+            orderStatus: 'NEW',
+            /// Позначка лише коли залишок реально зменшено — повертати є що.
+            stockReservedAt: tracked ? new Date() : null,
+          },
+          include: { items: true },
+        });
+      }, { maxWait: 10_000, timeout: 15_000 });
+    } catch (e) {
+      if (e instanceof OutOfStockError) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'out_of_stock',
+            message: 'Частини товарів уже немає в потрібній кількості. Оновіть кількість і спробуйте ще раз.',
+            items: e.shortages,
+          },
+          { status: 409 },
+        );
+      }
+      throw e;
+    }
 
     // Сповіщення менеджерам про нову заявку (best-effort, не блокує відповідь клієнту).
     notifyManagers('new', order).catch((e) =>
@@ -314,11 +349,39 @@ export async function PATCH(req: NextRequest) {
       if (value) logEntry = { value, actor };
     }
 
+    // Попередній номер накладної — щоб лист покупцеві йшов лише на новий/змінений номер.
+    const prevTracking = logEntry
+      ? (await prisma.connectorOrder.findUnique({ where: { id }, select: { trackingNumber: true } }))?.trackingNumber ?? null
+      : null;
+
     const order = await prisma.connectorOrder.update({
       where: { id },
       data,
       include: { trackingHistory: { orderBy: { changedAt: 'desc' } } },
     });
+
+    // Лист покупцеві з накладною: best-effort, збій не ламає збереження. Результат
+    // повертаємо в `buyerEmail` ('sent' | 'not_sent' | 'skipped'), щоб інтерфейс міг показати.
+    let buyerEmail: 'sent' | 'not_sent' | 'skipped' = 'skipped';
+    if (logEntry && shouldSendTrackingEmail({
+      prevTracking,
+      nextTracking: logEntry.value,
+      paymentStatus: order.paymentStatus,
+      source: order.source,
+      email: order.email,
+    })) {
+      try {
+        const items = await prisma.connectorOrderItem.findMany({
+          where: { orderId: order.id },
+          select: { productId: true, title: true, quantity: true },
+        });
+        const mail = await sendConnectorTrackingEmail({ ...order, items }, logEntry.value);
+        buyerEmail = mail.sent ? 'sent' : 'not_sent';
+      } catch (e) {
+        console.error('[connector PATCH] tracking email failed:', e);
+        buyerEmail = 'not_sent';
+      }
+    }
 
     if (logEntry) {
       await prisma.connectorOrderTrackingLog.create({
@@ -335,7 +398,7 @@ export async function PATCH(req: NextRequest) {
         where: { id },
         include: { trackingHistory: { orderBy: { changedAt: 'desc' } } },
       });
-      return NextResponse.json({ success: true, order: refreshed });
+      return NextResponse.json({ success: true, order: refreshed, buyerEmail });
     }
 
     return NextResponse.json({ success: true, order });

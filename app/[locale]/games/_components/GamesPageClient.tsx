@@ -1,10 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import type { PrintProductPublic } from '@/lib/printProducts';
 import type { OrderCatalogItem } from '@/components/connector/OrderForm';
+import PhotoLightbox from '@/components/connector/PhotoLightbox';
+import { PRINT_ORDER_KEY, ORDER_MAX_QTY, itemLimit, readOrder, patchOrder, sanitizeItems } from '@/components/connector/orderPersist';
+import StockNotifyForm, { STOCK_FEW_MAX, type StockLabels } from '@/components/connector/StockNotifyForm';
 
 /// Сторінка «Поліграфія» — вітрина розділу, а не сторінка одного товару:
 /// перший екран про розділ → рівні картки всіх товарів (що є в наявності — першими) →
@@ -23,8 +26,6 @@ const OrderForm = dynamic(() => import('@/components/connector/OrderForm'), {
 
 const CONNECTOR_KEY = 'connector';
 const CONNECTOR_IMAGE = '/Connector game.jpg';
-/// Та сама межа, що й у формі замовлення (`ITEM_MAX_QTY`).
-const ITEM_MAX_QTY = 20;
 const GREEN = '#1C3A2E';
 const DEEP = '#142B22';
 const GOLD = '#D4A843';
@@ -119,6 +120,15 @@ interface Content {
   more: string;
   qtyLess: string;
   qtyMore: string;
+  photoOpen: string;
+  photoDialog: string;
+  photoClose: string;
+  photoPrev: string;
+  photoNext: string;
+  photoZoomIn: string;
+  photoZoomOut: string;
+  photoGoTo: string;
+  stock: StockLabels;
   perks: { title: string; text: string }[];
   cartLabel: string;
   cartCheckout: string;
@@ -138,6 +148,8 @@ interface Props {
   salesPaused?: boolean;
   pausedLabel?: string;
   pausedNote?: string | null;
+  /// Залишок гри: число — скільки є, null / нема — не ведеться.
+  gameStock?: number | null;
   /// Товари каталогу «Поліграфія» (наліпки тощо) — уже для мови сторінки.
   products?: PrintProductPublic[];
 }
@@ -154,6 +166,10 @@ interface ShelfItem {
   paused: boolean;
   pausedLabel: string;
   pausedNote: string | null;
+  /// Залишок (null — не ведеться, 0 — немає в наявності).
+  stock: number | null;
+  /// Зараз не купити: пауза або залишок 0.
+  unavailable: boolean;
 }
 
 const PerkIcon = [
@@ -166,33 +182,74 @@ function firstParagraph(text: string): string {
   return text.split(/\n\s*\n/)[0]?.trim() ?? '';
 }
 
-export default function GamesPageClient({ content: c, currency, price, oldPrice, gamePrice, salesPaused = false, pausedLabel, pausedNote, products = [] }: Props) {
+export default function GamesPageClient({ content: c, currency, price, oldPrice, gamePrice, salesPaused = false, pausedLabel, pausedNote, gameStock = null, products = [] }: Props) {
   /// Замовлення, яке людина збирає на сторінці: ключ товару → кількість.
   const [cart, setCart] = useState<Record<string, number>>({});
   const [formOpen, setFormOpen] = useState(false);
   /// Яке фото показано в докладному блоці товару.
   const [activeImage, setActiveImage] = useState<Record<string, number>>({});
+  /// Фото на весь екран (null — закрито).
+  const [lightbox, setLightbox] = useState<{ images: string[]; index: number; alt: string } | null>(null);
+  const openPhoto = (images: string[], index: number, alt: string) => setLightbox({ images, index, alt });
+  const zoomBadge = (
+    <span aria-hidden="true" className="pointer-events-none absolute bottom-3 right-3 flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-[#1C3A2E] opacity-70 transition-opacity group-hover:opacity-100" style={{ boxShadow: '0 2px 8px rgba(28,58,46,0.18)' }}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3M11 8v6M8 11h6" /></svg>
+    </span>
+  );
 
   const connectorPrice = gamePrice ?? Number(price ?? c.price);
   const connector: ShelfItem = {
     key: CONNECTOR_KEY, anchor: 'connector', title: c.form.gameLabel, short: c.gameSubtitle,
     price: connectorPrice, oldPrice: oldPrice ?? null, images: [CONNECTOR_IMAGE],
     paused: salesPaused, pausedLabel: pausedLabel ?? '', pausedNote: pausedNote ?? null,
+    stock: gameStock, unavailable: salesPaused || gameStock === 0,
   };
   const productItems: ShelfItem[] = products.map((p) => ({
     key: p.id, anchor: `product-${p.slug}`, title: p.title, short: firstParagraph(p.description),
     price: p.price, oldPrice: null, images: p.images, paused: p.paused, pausedLabel: p.pausedLabel, pausedNote: p.pausedNote,
+    stock: p.stock, unavailable: p.paused || p.stock === 0,
   }));
-  /// Що можна замовити зараз — першим; товар без продажу не займає головне місце.
-  const shelf = [connector, ...productItems].sort((a, b) => Number(a.paused) - Number(b.paused));
+  /// Що можна замовити зараз — першим; товар без продажу чи без залишку не займає головне місце.
+  const shelf = [connector, ...productItems].sort((a, b) => Number(a.unavailable) - Number(b.unavailable));
 
   /// Усе, що зараз можна замовити. Одна форма — одна посилка.
-  const catalog: OrderCatalogItem[] = shelf.filter((it) => !it.paused).map((it) => ({ key: it.key, title: it.title, price: it.price }));
+  const catalog: OrderCatalogItem[] = shelf.filter((it) => !it.unavailable).map((it) => ({ key: it.key, title: it.title, price: it.price, stock: it.stock }));
+  const stockByKey: Record<string, number | null> = Object.fromEntries(catalog.map((it) => [it.key, it.stock ?? null]));
   const cartLines = catalog.filter((it) => (cart[it.key] ?? 0) > 0).map((it) => ({ ...it, qty: cart[it.key] }));
   const cartTotal = cartLines.reduce((s, l) => s + l.price * l.qty, 0);
 
+  /// Замовлення переживає F5: читаємо після монтування (не в useState — інакше розсинхрон
+  /// гідратації), звіряємо з поточним каталогом і лише тоді починаємо писати.
+  const catalogKeysRef = useRef<string[]>([]);
+  catalogKeysRef.current = catalog.map((it) => it.key);
+  const stockRef = useRef<Record<string, number | null>>({});
+  stockRef.current = stockByKey;
+  const [cartLoaded, setCartLoaded] = useState(false);
+  useEffect(() => {
+    const items = sanitizeItems(readOrder(PRINT_ORDER_KEY)?.items, catalogKeysRef.current, stockRef.current);
+    if (Object.keys(items).length > 0) setCart(items);
+    setCartLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (!cartLoaded) return;
+    const items: Record<string, number> = {};
+    for (const [k, q] of Object.entries(cart)) if (q > 0) items[k] = q;
+    patchOrder(PRINT_ORDER_KEY, { items });
+  }, [cartLoaded, cart]);
+
+  /// «+» не дає перевищити залишок, 20 на позицію і 50 на замовлення; «−» завжди можна.
   const changeQty = (key: string, delta: number) =>
-    setCart((prev) => ({ ...prev, [key]: Math.max(0, Math.min(ITEM_MAX_QTY, (prev[key] ?? 0) + delta)) }));
+    setCart((prev) => {
+      const cur = prev[key] ?? 0;
+      if (delta > 0) {
+        const total = catalog.reduce((s, it) => s + (prev[it.key] ?? 0), 0);
+        if (cur >= itemLimit(stockByKey[key]) || total >= ORDER_MAX_QTY) return prev;
+      }
+      const next = { ...prev, [key]: Math.max(0, cur + delta) };
+      if (next[key] === 0) delete next[key];
+      return next;
+    });
+  const cartCount = catalog.reduce((s, it) => s + (cart[it.key] ?? 0), 0);
   const money = (n: number | string) => (typeof n === 'number' ? n.toLocaleString('uk-UA') : n);
   const [titleBefore, titleEm, titleAfter] = c.heroTitle.split(/<em>|<\/em>/);
   const heroPhotos = [connector, ...productItems].filter((it) => it.images.length > 0).slice(0, 2);
@@ -202,6 +259,12 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
       {item.oldPrice && <s className="mr-2 text-base" style={{ color: dark ? '#8FA097' : '#8A8272' }}>{item.oldPrice}</s>}
       <span className="tabular-nums" style={{ fontFamily: SERIF, fontSize: size, lineHeight: 1 }}>{money(item.price)}</span>
       <span className="ml-1.5 text-base font-semibold" style={{ color: dark ? '#B9C6BF' : '#5F6F67' }}>{currency}</span>
+      {!item.unavailable && item.stock !== null && item.stock >= 1 && item.stock <= STOCK_FEW_MAX && (
+        <span data-stock-few="true" className="ml-3 inline-block rounded-full px-3 py-1 align-middle text-[12.5px] font-bold"
+          style={dark ? { background: 'rgba(212,168,67,0.16)', color: GOLD_SOFT } : { background: 'rgba(212,168,67,0.16)', color: '#8A6A1F' }}>
+          {c.stock.few.replace('{n}', String(item.stock))}
+        </span>
+      )}
     </span>
   );
 
@@ -218,7 +281,21 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
         </div>
       );
     }
+    if (item.stock === 0) {
+      return (
+        <div className="flex flex-col items-end" data-out-of-stock="true">
+          <button type="button" disabled aria-disabled="true"
+            className="inline-block cursor-default rounded-xl px-4 py-3 text-[14.5px] font-semibold"
+            style={dark ? { border: '1px solid rgba(242,199,109,0.5)', color: GOLD_SOFT } : { background: '#F4EEE3', color: GREEN }}>
+            {c.stock.none}
+          </button>
+          <StockNotifyForm productKey={item.key} labels={c.stock} dark={dark} />
+        </div>
+      );
+    }
     const qty = cart[item.key] ?? 0;
+    const atStock = item.stock !== null && qty >= item.stock;
+    const canAdd = qty < itemLimit(item.stock) && cartCount < ORDER_MAX_QTY;
     if (qty === 0) {
       return (
         <button type="button" onClick={() => changeQty(item.key, 1)}
@@ -229,13 +306,16 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
       );
     }
     return (
-      <div className="flex items-center gap-3">
-        <span className="text-sm font-semibold" style={{ color: dark ? GOLD_SOFT : '#8A6A1F' }}>{c.inOrder.replace('{n}', String(qty))}</span>
-        <div className="flex items-center overflow-hidden rounded-xl bg-white" style={{ border: '1px solid #D8CFBF' }}>
-          <button type="button" aria-label={c.qtyLess} onClick={() => changeQty(item.key, -1)} className="h-12 w-11 text-xl text-[#1C3A2E] hover:bg-[#F4EEE3]">−</button>
-          <span className="w-8 text-center text-base font-bold tabular-nums text-[#1C3A2E]">{qty}</span>
-          <button type="button" aria-label={c.qtyMore} onClick={() => changeQty(item.key, 1)} disabled={qty >= ITEM_MAX_QTY} className="h-12 w-11 text-xl text-[#1C3A2E] hover:bg-[#F4EEE3] disabled:opacity-40">+</button>
+      <div className="flex flex-col items-end gap-1.5">
+        <div className="flex items-center gap-3">
+          <span className="text-sm font-semibold" style={{ color: dark ? GOLD_SOFT : '#8A6A1F' }}>{c.inOrder.replace('{n}', String(qty))}</span>
+          <div className="flex items-center overflow-hidden rounded-xl bg-white" style={{ border: '1px solid #D8CFBF' }}>
+            <button type="button" aria-label={c.qtyLess} onClick={() => changeQty(item.key, -1)} className="h-12 w-11 text-xl text-[#1C3A2E] hover:bg-[#F4EEE3]">−</button>
+            <span className="w-8 text-center text-base font-bold tabular-nums text-[#1C3A2E]">{qty}</span>
+            <button type="button" aria-label={c.qtyMore} title={atStock ? c.stock.noMore : undefined} onClick={() => changeQty(item.key, 1)} disabled={!canAdd} className="h-12 w-11 text-xl text-[#1C3A2E] hover:bg-[#F4EEE3] disabled:opacity-40">+</button>
+          </div>
         </div>
+        {atStock && <p data-stock-limit="true" className="text-[13px]" style={{ color: dark ? GOLD_SOFT : '#8A6A1F' }}>{c.stock.noMore}</p>}
       </div>
     );
   };
@@ -285,19 +365,23 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
         <div className="mt-9 grid gap-7 md:grid-cols-2">
           {shelf.map((it) => (
             <article key={it.key} className="flex flex-col overflow-hidden rounded-[22px] border border-[#E9E2D6] bg-white" data-print-product={it.anchor}>
-              <a href={`#${it.anchor}`} className="relative block" style={{ aspectRatio: '5 / 4', background: '#EFE7DA' }} aria-label={`${it.title} — ${c.more}`}>
-                {it.images[0] && <Image src={it.images[0]} alt={it.title} fill sizes="(max-width: 768px) 100vw, 620px" style={{ objectFit: 'cover' }} quality={85} />}
-                <span className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-[12.5px] font-bold text-[#1C3A2E]">
-                  <span className="inline-block h-2 w-2 rounded-full" style={{ background: it.paused ? '#B8891F' : '#1F7A4D' }} />
-                  {it.paused ? it.pausedLabel : c.inStock}
-                </span>
-              </a>
+              <button type="button" disabled={it.images.length === 0} onClick={() => openPhoto(it.images, 0, it.title)}
+                className="group relative block w-full cursor-zoom-in disabled:cursor-default" style={{ aspectRatio: '5 / 4', background: '#EFE7DA' }} aria-label={`${it.title} — ${c.photoOpen}`}>
+                {it.images[0] && <Image src={it.images[0]} alt="" fill sizes="(max-width: 768px) 100vw, 620px" style={{ objectFit: 'cover' }} quality={85} />}
+                {!(it.stock !== null && it.stock >= 1 && it.stock <= STOCK_FEW_MAX && !it.paused) && (
+                  <span className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-[12.5px] font-bold text-[#1C3A2E]">
+                    <span className="inline-block h-2 w-2 rounded-full" style={{ background: it.unavailable ? '#B8891F' : '#1F7A4D' }} />
+                    {it.paused ? it.pausedLabel : it.stock === 0 ? c.stock.none : c.inStock}
+                  </span>
+                )}
+                {it.images.length > 0 && zoomBadge}
+              </button>
               <div className="flex flex-1 flex-col gap-3 p-6 sm:p-7">
                 <h3 className="text-[34px] leading-[1.05]" style={{ fontFamily: SERIF }}>{it.title}</h3>
                 {it.short && <p className="text-[15.5px] leading-relaxed text-[#47594F] line-clamp-3">{it.short}</p>}
                 <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5">
                   <Price item={it} size={44} />
-                  <Buy item={it} />
+                  {Buy({ item: it })}
                 </div>
                 <a href={`#${it.anchor}`} className="mt-1 text-[14.5px] font-semibold underline underline-offset-4 text-[#1C3A2E] hover:text-[#8A6A1F]">{c.more}</a>
               </div>
@@ -328,9 +412,11 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
         return (
           <section key={it.key} id={it.anchor} className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-16 sm:pt-20 scroll-mt-24 flex flex-wrap items-center gap-x-14 gap-y-10">
             <div className="flex-[1_1_440px] min-w-0">
-              <div className="relative w-full overflow-hidden rounded-[18px]" style={{ aspectRatio: '4 / 5', background: '#EFE7DA' }}>
-                {it.images[active] && <Image src={it.images[active]} alt={it.title} fill sizes="(max-width: 768px) 100vw, 560px" style={{ objectFit: 'cover' }} quality={85} />}
-              </div>
+              <button type="button" disabled={it.images.length === 0} onClick={() => openPhoto(it.images, active, it.title)}
+                className="group relative block w-full cursor-zoom-in overflow-hidden rounded-[18px] disabled:cursor-default" style={{ aspectRatio: '4 / 5', background: '#EFE7DA' }} aria-label={`${it.title} — ${c.photoOpen}`}>
+                {it.images[active] && <Image src={it.images[active]} alt="" fill sizes="(max-width: 768px) 100vw, 560px" style={{ objectFit: 'cover' }} quality={85} />}
+                {it.images.length > 0 && zoomBadge}
+              </button>
               {it.images.length > 1 && (
                 <div className="mt-3 flex flex-wrap gap-2.5">
                   {it.images.map((src, i) => (
@@ -349,7 +435,7 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
               {full.description && <p className="mt-5 whitespace-pre-line text-[17px] leading-[1.65] text-[#47594F]">{full.description}</p>}
               <div className="mt-8 flex flex-wrap items-center gap-5">
                 <Price item={it} size={52} />
-                <Buy item={it} />
+                {Buy({ item: it })}
               </div>
             </div>
           </section>
@@ -373,13 +459,15 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
             <p className="mt-8 max-w-[560px] text-[16px] leading-relaxed" style={{ color: '#D5DDD8' }}>{c.desc1}</p>
             <div className="mt-9 flex flex-wrap items-center gap-5">
               <Price item={connector} size={52} dark />
-              <Buy item={connector} dark />
+              {Buy({ item: connector, dark: true })}
             </div>
           </div>
           <div className="flex-[1_1_360px] min-w-0">
-            <div className="relative w-full overflow-hidden rounded-[20px]" style={{ aspectRatio: '4 / 5' }}>
-              <Image src={CONNECTOR_IMAGE} alt={c.gameTitle} fill sizes="(max-width: 768px) 100vw, 480px" style={{ objectFit: 'cover' }} quality={85} />
-            </div>
+            <button type="button" onClick={() => openPhoto(connector.images, 0, c.gameTitle)}
+              className="group relative block w-full cursor-zoom-in overflow-hidden rounded-[20px]" style={{ aspectRatio: '4 / 5' }} aria-label={`${c.gameTitle} — ${c.photoOpen}`}>
+              <Image src={CONNECTOR_IMAGE} alt="" fill sizes="(max-width: 768px) 100vw, 480px" style={{ objectFit: 'cover' }} quality={85} />
+              {zoomBadge}
+            </button>
           </div>
         </div>
         <div className="mt-7 grid gap-7 lg:grid-cols-3">
@@ -422,7 +510,19 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
           labels={c.form}
           gamePrice={gamePrice}
           catalog={catalog}
+          stockLabels={c.stock}
           initialItems={cart}
+          onQuantitiesChange={setCart}
+        />
+      )}
+
+      {lightbox && (
+        <PhotoLightbox
+          images={lightbox.images}
+          startIndex={lightbox.index}
+          alt={lightbox.alt}
+          labels={{ dialog: c.photoDialog, close: c.photoClose, prev: c.photoPrev, next: c.photoNext, zoomIn: c.photoZoomIn, zoomOut: c.photoZoomOut, goTo: c.photoGoTo }}
+          onClose={() => setLightbox(null)}
         />
       )}
     </div>

@@ -41,6 +41,7 @@ export default async function ConnectorPage({ params }: { params: Promise<{ loca
       salesPaused={sales.paused}
       pausedLabel={sales.label}
       pausedNote={sales.note}
+      gameStock={sales.stock}
     />
   );
 }

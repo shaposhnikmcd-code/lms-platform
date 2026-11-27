@@ -6,6 +6,7 @@ import { gamesContent } from './_content/uk';
 import { getConnectorPricing } from '@/lib/connectorPricing';
 import { getConnectorSalesState, connectorSalesForLocale } from '@/lib/connectorSales';
 import { getPublicPrintProducts } from '@/lib/printProducts';
+import { releaseExpiredStockReservations } from '@/lib/printStock';
 import GamesPageClient from './_components/GamesPageClient';
 
 // ISR вимкнено: ціна Конектора резолвиться з БД (override з адмінки).
@@ -31,6 +32,11 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function GamesPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  // Залишок неоплачених за 30 хв замовлень повертаємо до читання каталогу, щоб сторінка
+  // не показувала «немає в наявності» через покинуті оплати. Збій — не валить сторінку.
+  await releaseExpiredStockReservations().catch((e) => console.error('[games] stock release failed:', e));
+  // `salesState.stock` / `products[].stock`: залишок (null — не ведеться). Сторінка
+  // динамічна (revalidate=0), тож число завжди свіже; сервер перевіряє його ще раз при оформленні.
   const [c, pricing, salesState, products] = await Promise.all([
     getContent(locale),
     getConnectorPricing(),
@@ -49,6 +55,7 @@ export default async function GamesPage({ params }: { params: Promise<{ locale: 
       salesPaused={sales.paused}
       pausedLabel={sales.label}
       pausedNote={sales.note}
+      gameStock={sales.stock}
       products={products}
     />
   );

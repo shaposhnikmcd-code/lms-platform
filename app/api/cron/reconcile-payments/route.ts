@@ -26,6 +26,7 @@ import { verifyBearer } from '@/lib/authTiming';
 import { provisionPayment, AMOUNT_MISMATCH_MARKER } from '@/lib/paymentProvisioning';
 import { notifyManagers, isNotificationDelivered } from '@/lib/connectorNotifications';
 import { alertStuckPayments, type StuckPaymentAlertItem } from '@/lib/paymentAlerts';
+import { releaseExpiredStockReservations } from '@/lib/printStock';
 
 const SCAN_WINDOW_DAYS = 30;
 const MAX_BATCH = 50;
@@ -216,6 +217,16 @@ async function run(req: NextRequest) {
     }
   }
 
+  // КРОК 2а — залишок «Поліграфії», що завис у неоплачених за 30 хв замовленнях, повертаємо
+  // (те саме «ледаче» звільнення, що й перед показом /games і перед списанням).
+  let stockReleased = 0;
+  try {
+    stockReleased = await releaseExpiredStockReservations({ force: true, limit: 200 });
+    if (stockReleased > 0) console.log(`[recon] print stock released: ${stockReleased}`);
+  } catch (e) {
+    console.error('❌ [recon] print stock release failed:', e);
+  }
+
   // ─────────────────────────────────────────────────────────────────────────
   // КРОК 2б — активовані подарункові сертифікати, де доступ не видано до кінця
   // (SendPulse лежав у момент активації). Ідемпотентно, не валить решту кроків.
@@ -305,6 +316,7 @@ async function run(req: NextRequest) {
       notified: connectorNotified,
       stillSilent: connectorStillSilent,
       results: connectorResults,
+      stockReleased,
     },
     alert: {
       items: alertItems.length,
