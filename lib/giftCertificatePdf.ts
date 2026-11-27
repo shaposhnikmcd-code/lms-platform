@@ -13,7 +13,7 @@ import { PDFDocument, PDFFont, PDFPage, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import QRCode from 'qrcode';
 import { loadFont, loadPublicAsset } from '@/lib/certificates/fonts';
-import { formatGiftDate } from '@/lib/giftCertificateRules';
+import { formatGiftDate, giftConsultationsRightLine, giftConsultationsCount } from '@/lib/giftCertificateRules';
 
 export interface GiftPdfInput {
   kind: 'COURSES' | 'BUNDLE' | 'CONSULTATIONS';
@@ -22,6 +22,8 @@ export interface GiftPdfInput {
   title: string;
   /// Рядки під заголовком (назви курсів). Порожньо — показується лише `title`.
   lines?: string[];
+  /// CONSULTATIONS: скільки консультацій дає сертифікат (рядок унизу). Інші види — не потрібно.
+  consultationsCount?: number;
   recipientName?: string | null;
   message?: string | null;
   expiresAt: Date | null;
@@ -189,7 +191,7 @@ export async function generateGiftCertificatePdf(input: GiftPdfInput): Promise<U
   if (isConsult) {
     if (validLine) centered(page, sans, validLine, 12, 96, GOLD_SOFT);
     centered(page, sans, `Щоб записатись на консультацію, напишіть нам: ${support}`, 11, 74, CREAM);
-    centered(page, sans, 'Сертифікат дає право на 3 консультації з будь-яким психологом Інституту.', 9.5, 54, CREAM_DIM);
+    centered(page, sans, giftConsultationsRightLine(giftConsultationsCount({ consultationsCount: input.consultationsCount })), 9.5, 54, CREAM_DIM);
     centered(page, sans, `№ ${input.code}`, 7, 38, CREAM_DIM);
   } else {
     // QR у кремовій плашці праворуч унизу, код під ним.

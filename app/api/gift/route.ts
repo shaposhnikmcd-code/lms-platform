@@ -11,19 +11,21 @@ import {
   findOwnedSlugs,
   getGiftContents,
   getGiftValidityMonths,
-  getGiftConsultationsPrice,
+  getGiftConsultationPackages,
   courseTitle,
   type GiftSelection,
 } from '@/lib/giftCertificates';
 import { GIFT_NAME_MAX, GIFT_MESSAGE_MAX, giftMaxDeliverDays, kyivDateOffset, type GiftKind } from '@/lib/giftCertificateRules';
 
 /// Публічний API подарункових сертифікатів.
-/// GET  — що можна подарувати: курси й пакети з актуальними цінами, ціна сертифіката на
-///        консультації, строк дії нових сертифікатів.
+/// GET  — що можна подарувати: курси й пакети з актуальними цінами, варіанти сертифіката
+///        на консультації (кількість + ціна), строк дії нових сертифікатів.
 /// POST — `action: 'quote'`  → ціна обраного з промокодом (+ які курси отримувач уже має,
 ///                              якщо вказано його пошту);
 ///        `action: 'create'` → створює сертифікат (PENDING) і повертає `orderReference`
 ///                              для оплати через `/api/wayforpay`.
+/// Консультації: клієнт шле лише `consultationsCount`; ціну сервер бере з налаштування.
+/// Такого варіанта нема → 400 з `code: 'consultations_package_unavailable'`.
 /// Ціну рахує лише сервер. Доступ до курсів покупка НЕ відкриває.
 
 export const dynamic = 'force-dynamic';
@@ -32,7 +34,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const KINDS: GiftKind[] = ['COURSES', 'BUNDLE', 'CONSULTATIONS'];
 
 export async function GET() {
-  const [prices, bundles, validityMonths, consultationsPrice] = await Promise.all([
+  const [prices, bundles, validityMonths, consultationPackages] = await Promise.all([
     getEffectiveCoursePrices(),
     prisma.bundle.findMany({
       where: { published: true, suspendedAt: null },
@@ -40,7 +42,7 @@ export async function GET() {
       select: { slug: true, title: true, price: true, type: true, freeCount: true, courses: { select: { courseSlug: true, isFree: true } } },
     }),
     getGiftValidityMonths(),
-    getGiftConsultationsPrice(),
+    getGiftConsultationPackages(),
   ]);
   const courses = COURSES_CATALOG.map((c) => ({ slug: c.slug, title: c.titleUk, price: prices.get(c.slug) ?? c.price }))
     .filter((c) => c.price > 0);
@@ -56,7 +58,7 @@ export async function GET() {
         choiceCount: b.type === 'CHOICE_FREE' ? b.freeCount : 0,
       })),
     validityMonths,
-    consultationsPrice,
+    consultationPackages,
   });
 }
 
@@ -71,6 +73,7 @@ function parseSelection(body: Record<string, unknown>): GiftSelection | null {
     kind,
     courseSlugs: Array.isArray(body.courseSlugs) ? body.courseSlugs.filter((s): s is string => typeof s === 'string').slice(0, 30) : [],
     bundleSlug: typeof body.bundleSlug === 'string' ? body.bundleSlug : null,
+    consultationsCount: typeof body.consultationsCount === 'number' && Number.isInteger(body.consultationsCount) ? body.consultationsCount : null,
     promoCode: typeof body.promoCode === 'string' ? body.promoCode.slice(0, 64) : null,
   };
 }
@@ -104,7 +107,7 @@ export async function POST(req: NextRequest) {
         }
       }
       const quoted = await quoteGift(selection);
-      if (!quoted.ok) return NextResponse.json({ error: quoted.error }, { status: 400 });
+      if (!quoted.ok) return NextResponse.json({ error: quoted.error, code: quoted.code }, { status: 400 });
       const q = quoted.quote;
       let owned: string[] = [];
       if (ownedAllowed) {
@@ -167,7 +170,7 @@ export async function POST(req: NextRequest) {
       locale: str(body.locale, 5) || 'uk',
       isAdminTest,
     });
-    if (!created.ok) return NextResponse.json({ error: created.error }, { status: 400 });
+    if (!created.ok) return NextResponse.json({ error: created.error, code: created.code }, { status: 400 });
 
     return NextResponse.json({
       success: true,

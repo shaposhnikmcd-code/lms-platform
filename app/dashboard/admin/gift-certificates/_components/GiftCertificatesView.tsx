@@ -7,13 +7,16 @@ import { AdminShell, AdminPanel } from '../../_components/AdminShell';
 import {
   GIFT_STATUS_LABEL,
   GIFT_KIND_LABEL,
-  GIFT_CONSULTATIONS_COUNT,
+  GIFT_CONSULTATIONS_MAX_PACKAGES,
+  giftConsultationsCount,
+  validateConsultationPackages,
   giftDisplayStatus,
   formatGiftDate,
   monthsWord,
   normalizeGiftCode,
   type GiftDisplayStatus,
   type GiftKind,
+  type GiftConsultationPackage,
 } from '@/lib/giftCertificateRules';
 
 /// Облік подарункових сертифікатів: хто купив, кому, статус, активація й використання.
@@ -60,6 +63,8 @@ interface Gift {
   redeemedFreeTitles: string[];
   provisionedAt: string | null;
   provisionError: string | null;
+  /// Скільки консультацій дає сертифікат; NULL у старих = 3 (`giftConsultationsCount`).
+  consultationsCount: number | null;
   consultationsUsed: number;
   adminNote: string | null;
   createdAt: string;
@@ -68,7 +73,7 @@ interface Gift {
 
 interface Payload {
   certificates: Gift[];
-  settings: { validityMonths: number; consultationsPrice: number; homeStrip: boolean };
+  settings: { validityMonths: number; consultationPackages: GiftConsultationPackage[]; homeStrip: boolean };
 }
 
 const STATUS_FILTERS: { value: 'ALL' | GiftDisplayStatus; label: string }[] = [
@@ -112,6 +117,17 @@ function statusTone(s: GiftDisplayStatus, dark: boolean): string {
   return map[s];
 }
 
+/// Рядок форми варіантів консультацій: поля як текст, щоб порожнє поле не ставало нулем.
+interface PackageDraft { key: number; count: string; price: string }
+
+let draftKey = 0;
+function toDrafts(packages: GiftConsultationPackage[]): PackageDraft[] {
+  return packages.map((p) => ({ key: ++draftKey, count: String(p.count), price: String(p.price) }));
+}
+function fromDrafts(drafts: PackageDraft[]): { count: number; price: number }[] {
+  return drafts.map((d) => ({ count: d.count === '' ? NaN : Number(d.count), price: d.price === '' ? NaN : Number(d.price) }));
+}
+
 function fmtDateTime(iso: string | null): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -129,12 +145,12 @@ export default function GiftCertificatesView({ initialSearch = '' }: { initialSe
   const [search, setSearch] = useState(initialSearch);
   const [openId, setOpenId] = useState<string | null>(null);
   const [monthsDraft, setMonthsDraft] = useState('');
-  const [priceDraft, setPriceDraft] = useState('');
+  const [packagesDraft, setPackagesDraft] = useState<PackageDraft[]>([]);
 
   const apply = useCallback((p: Payload) => {
     setData(p);
     setMonthsDraft(String(p.settings.validityMonths));
-    setPriceDraft(String(p.settings.consultationsPrice));
+    setPackagesDraft(toDrafts(p.settings.consultationPackages));
   }, []);
 
   useEffect(() => {
@@ -214,6 +230,14 @@ export default function GiftCertificatesView({ initialSearch = '' }: { initialSe
     dark ? 'bg-white/[0.04] border-white/[0.08] text-slate-200 hover:bg-white/[0.08]' : 'bg-white/80 border-stone-300/60 text-stone-700 hover:bg-stone-100'
   }`;
 
+  // Варіанти консультацій: перевірка тією ж чистою функцією, що й на сервері.
+  const packagesCheck = validateConsultationPackages(fromDrafts(packagesDraft));
+  const packagesChanged =
+    !!data &&
+    JSON.stringify(packagesCheck.ok ? packagesCheck.packages : fromDrafts(packagesDraft)) !== JSON.stringify(data.settings.consultationPackages);
+  const setDraft = (key: number, field: 'count' | 'price', value: string) =>
+    setPackagesDraft((prev) => prev.map((d) => (d.key === key ? { ...d, [field]: value.replace(/[^\d]/g, '') } : d)));
+
   const searchedCode = normalizeGiftCode(search);
   const codeVerdict =
     data && searchedCode
@@ -249,17 +273,6 @@ export default function GiftCertificatesView({ initialSearch = '' }: { initialSe
                   </button>
                 </div>
               </div>
-              <div>
-                <label className={labelCls}>Ціна сертифіката на 3 консультації, ₴</label>
-                <div className="flex items-center gap-2">
-                  <input aria-label="Ціна консультацій" inputMode="numeric" className={`${inputCls} w-24 tabular-nums`} value={priceDraft}
-                    onChange={(e) => setPriceDraft(e.target.value.replace(/[^\d]/g, ''))} />
-                  <button type="button" className={btn} disabled={busy || priceDraft === String(data.settings.consultationsPrice) || !priceDraft}
-                    onClick={() => act({ action: 'set_consultations_price', price: Number(priceDraft) }, 'Ціну збережено.')}>
-                    Зберегти
-                  </button>
-                </div>
-              </div>
               <label className={`flex items-center gap-2 text-[12.5px] cursor-pointer ${strong}`}>
                 <input type="checkbox" className="w-4 h-4 accent-amber-600" checked={data.settings.homeStrip} disabled={busy}
                   onChange={(e) => act({ action: 'set_home_strip', on: e.target.checked }, e.target.checked ? 'Смужку про сертифікати на головній увімкнено.' : 'Смужку на головній прибрано.')} />
@@ -270,9 +283,50 @@ export default function GiftCertificatesView({ initialSearch = '' }: { initialSe
                 Зміна діє лише на сертифікати, куплені після неї.
               </p>
               <div className={`ml-auto text-[12px] tabular-nums ${muted}`}>
-                Оплачено: <b className={strong}>{counts.total}</b> · дійсних: <b className={strong}>{counts.active}</b> · використано: <b className={strong}>{counts.redeemed}</b> · на суму <b className={strong}>{counts.revenue.toLocaleString()} ₴</b>
+                Оплачено: <b className={strong}>{counts.total}</b> · дійсних: <b className={strong}>{counts.active}</b> · використано: <b className={strong}>{counts.redeemed}</b> · на суму <b className={strong}>{counts.revenue.toLocaleString('uk-UA')} ₴</b>
               </div>
             </div>
+          </AdminPanel>
+
+          {/* Варіанти сертифіката на консультації */}
+          <AdminPanel theme={theme} padding="px-4 py-3" className="mb-5">
+            <section data-gift-consult-packages>
+              <h2 className={`text-[13px] font-semibold ${strong}`}>Сертифікати на консультації</h2>
+              <p className={`mt-0.5 mb-3 text-[11px] ${muted}`}>Покупець бачить ці варіанти на сторінці «Подарувати». Зміни діють лише на нові покупки.</p>
+              <div className="space-y-2">
+                <div className="grid grid-cols-[13rem_7rem_auto] items-end gap-3">
+                  <label className={labelCls}>Кількість консультацій</label>
+                  <label className={labelCls}>Ціна, ₴</label>
+                  <span aria-hidden="true" />
+                </div>
+                {packagesDraft.map((d) => (
+                  <div key={d.key} className="grid grid-cols-[13rem_7rem_auto] items-center gap-3" data-gift-consult-package-row>
+                    <input aria-label="Кількість консультацій" inputMode="numeric" className={`${inputCls} w-full tabular-nums`} value={d.count}
+                      onChange={(e) => setDraft(d.key, 'count', e.target.value)} />
+                    <input aria-label="Ціна, ₴" inputMode="numeric" className={`${inputCls} w-full tabular-nums`} value={d.price}
+                      onChange={(e) => setDraft(d.key, 'price', e.target.value)} />
+                    <div>
+                      <button type="button" className={btn} disabled={busy || packagesDraft.length <= 1}
+                        title={packagesDraft.length <= 1 ? 'Останній варіант видалити не можна' : 'Видалити варіант'}
+                        onClick={() => setPackagesDraft((prev) => prev.filter((x) => x.key !== d.key))}>
+                        Видалити
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button type="button" className={btn} disabled={busy || packagesDraft.length >= GIFT_CONSULTATIONS_MAX_PACKAGES}
+                  onClick={() => setPackagesDraft((prev) => [...prev, { key: ++draftKey, count: '', price: '' }])}>
+                  Додати варіант
+                </button>
+                <button type="button" className={btn} disabled={busy || !packagesCheck.ok || !packagesChanged}
+                  onClick={() => act({ action: 'set_consultation_packages', packages: fromDrafts(packagesDraft) }, 'Варіанти сертифіката на консультації збережено. Уже куплені сертифікати не змінились.')}>
+                  Зберегти
+                </button>
+                {!packagesCheck.ok && packagesChanged && <span className={`text-[12px] ${dark ? 'text-rose-300' : 'text-rose-700'}`}>{packagesCheck.error}</span>}
+              </div>
+            </section>
           </AdminPanel>
 
           {msg && (
@@ -369,13 +423,13 @@ export default function GiftCertificatesView({ initialSearch = '' }: { initialSe
                               )}
                             </td>
                             <td className={`px-3 py-2.5 text-right tabular-nums whitespace-nowrap ${strong}`}>
-                              {g.amount.toLocaleString()} ₴
+                              {g.amount.toLocaleString('uk-UA')} ₴
                               {g.promoCode && <div className={`text-[10px] ${dark ? 'text-amber-300' : 'text-amber-700'}`}>промо {g.promoCode}</div>}
                             </td>
                             <td className="px-3 py-2.5">
                               <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${statusTone(st, dark)}`}>{GIFT_STATUS_LABEL[st]}</span>
                               {g.kind === 'CONSULTATIONS' && g.paymentStatus === 'PAID' && (
-                                <div className={`mt-1 text-[10px] ${muted}`}>консультацій: {g.consultationsUsed} з {GIFT_CONSULTATIONS_COUNT}</div>
+                                <div className={`mt-1 text-[10px] ${muted}`}>консультацій: {g.consultationsUsed} з {giftConsultationsCount(g)}</div>
                               )}
                               {g.status === 'REDEEMED' && g.kind !== 'CONSULTATIONS' && !g.provisionedAt && (
                                 <div className={`mt-1 text-[10px] ${dark ? 'text-rose-300' : 'text-rose-700'}`}>доступ видано не повністю</div>
@@ -424,6 +478,7 @@ function Details({
   const st = giftDisplayStatus(g);
   const paid = g.paymentStatus === 'PAID';
   const live = paid && (st === 'ACTIVE' || st === 'EXPIRED');
+  const consultTotal = giftConsultationsCount(g);
 
   const [recipientEmail, setRecipientEmail] = useState(g.recipientEmail ?? '');
   const [recipientName, setRecipientName] = useState(g.recipientName ?? '');
@@ -445,8 +500,8 @@ function Details({
           <p className={strong}>{g.title}</p>
         )}
         <p className={muted}>
-          Оплата: {paid ? `оплачено ${fmtDateTime(g.paidAt)}` : g.paymentStatus === 'FAILED' ? 'не пройшла' : 'не оплачено'} · {g.amount.toLocaleString()} ₴
-          {g.basePrice !== g.amount ? ` (без знижки ${g.basePrice.toLocaleString()} ₴)` : ''}
+          Оплата: {paid ? `оплачено ${fmtDateTime(g.paidAt)}` : g.paymentStatus === 'FAILED' ? 'не пройшла' : 'не оплачено'} · {g.amount.toLocaleString('uk-UA')} ₴
+          {g.basePrice !== g.amount ? ` (без знижки ${g.basePrice.toLocaleString('uk-UA')} ₴)` : ''}
         </p>
         <p className={muted}>Замовлення: <span className="font-mono text-[11px]">{g.orderReference}</span></p>
         <p className={muted}>Строк: {g.validMonths} {monthsWord(g.validMonths)}{g.expiresAt ? `, діє до ${formatGiftDate(g.expiresAt)}` : ''}</p>
@@ -528,10 +583,10 @@ function Details({
         {paid && g.kind === 'CONSULTATIONS' && g.status !== 'CANCELLED' && g.status !== 'PENDING' && (
           <div>
             <label className={labelCls}>Використано консультацій</label>
-            <div className="flex gap-1.5">
-              {Array.from({ length: GIFT_CONSULTATIONS_COUNT + 1 }, (_, n) => (
+            <div className="flex flex-wrap gap-1.5">
+              {Array.from({ length: consultTotal + 1 }, (_, n) => (
                 <button key={n} type="button" disabled={busy}
-                  onClick={() => act({ action: 'consultation_used', id: g.id, used: n }, `Відмічено: ${n} з ${GIFT_CONSULTATIONS_COUNT}.`)}
+                  onClick={() => act({ action: 'consultation_used', id: g.id, used: n }, `Відмічено: ${n} з ${consultTotal}.`)}
                   className={`w-9 h-8 rounded-lg border text-[13px] font-semibold tabular-nums transition-colors ${
                     g.consultationsUsed === n ? 'bg-amber-600 border-amber-600 text-white' : btn
                   }`}>

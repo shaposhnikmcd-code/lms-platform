@@ -11,11 +11,93 @@ export const GIFT_VALIDITY_DEFAULT_MONTHS = 6;
 export const GIFT_VALIDITY_MIN_MONTHS = 1;
 export const GIFT_VALIDITY_MAX_MONTHS = 36;
 
-/// Ціна сертифіката на 3 консультації (AppSetting `giftConsultationsPrice`).
+/// Сертифікат на консультації: варіанти «кількість + ціна» задає адмін (AppSetting
+/// `giftConsultationPackages`, поле `json` = `[{ count, price }]`), покупець обирає один;
+/// кількість фіксується в сертифікаті (`consultationsCount`).
+export const GIFT_CONSULTATION_PACKAGES_SETTING_KEY = 'giftConsultationPackages';
+/// Стара ціна єдиного сертифіката «3 консультації». Лише запасне джерело для читання,
+/// коли варіантів ще не збережено, — нових записів у цей ключ не робити.
 export const GIFT_CONSULTATIONS_PRICE_SETTING_KEY = 'giftConsultationsPrice';
 export const GIFT_CONSULTATIONS_DEFAULT_PRICE = 2700;
+/// Кількість консультацій запасного варіанта і старих сертифікатів (`consultationsCount` = NULL).
+/// Для конкретного сертифіката — лише `giftConsultationsCount(cert)`.
 export const GIFT_CONSULTATIONS_COUNT = 3;
-export const GIFT_CONSULTATIONS_TITLE = 'Сертифікат на 3 консультації з психологом';
+export const GIFT_CONSULTATIONS_MIN_COUNT = 1;
+export const GIFT_CONSULTATIONS_MAX_COUNT = 20;
+export const GIFT_CONSULTATIONS_MIN_PRICE = 1;
+export const GIFT_CONSULTATIONS_MAX_PRICE = 1_000_000;
+export const GIFT_CONSULTATIONS_MAX_PACKAGES = 6;
+
+export interface GiftConsultationPackage {
+  count: number;
+  price: number;
+}
+
+/// Розбір і перевірка варіантів — і для збереження з адмінки (сервер і форма), і для
+/// читання налаштування. Повертає варіанти, відсортовані за кількістю.
+export function validateConsultationPackages(
+  raw: unknown,
+): { ok: true; packages: GiftConsultationPackage[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw) || raw.length === 0) return { ok: false, error: 'Додайте хоча б один варіант' };
+  if (raw.length > GIFT_CONSULTATIONS_MAX_PACKAGES) return { ok: false, error: `Не більше ${GIFT_CONSULTATIONS_MAX_PACKAGES} варіантів` };
+  const packages: GiftConsultationPackage[] = [];
+  for (const item of raw) {
+    const count = (item as { count?: unknown } | null)?.count;
+    const price = (item as { price?: unknown } | null)?.price;
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < GIFT_CONSULTATIONS_MIN_COUNT || count > GIFT_CONSULTATIONS_MAX_COUNT) {
+      return { ok: false, error: `Кількість консультацій — ціле число від ${GIFT_CONSULTATIONS_MIN_COUNT} до ${GIFT_CONSULTATIONS_MAX_COUNT}` };
+    }
+    if (typeof price !== 'number' || !Number.isInteger(price) || price < GIFT_CONSULTATIONS_MIN_PRICE || price > GIFT_CONSULTATIONS_MAX_PRICE) {
+      return { ok: false, error: `Ціна — ціле число гривень від ${GIFT_CONSULTATIONS_MIN_PRICE} до ${GIFT_CONSULTATIONS_MAX_PRICE.toLocaleString('uk-UA')}` };
+    }
+    if (packages.some((p) => p.count === count)) return { ok: false, error: `Варіант на ${count} ${consultationsAccUk(count)} вказано двічі` };
+    packages.push({ count, price });
+  }
+  return { ok: true, packages: packages.sort((a, b) => a.count - b.count) };
+}
+
+/// Варіанти, які бачить покупець. Некоректне, порожнє чи відсутнє налаштування → один
+/// запасний варіант «3 консультації» за старою ціною (`giftConsultationsPrice` або 2700) —
+/// тобто без жодних дій усе працює як до появи варіантів.
+export function resolveConsultationPackages(raw: unknown, legacyPrice: number | null | undefined): GiftConsultationPackage[] {
+  const parsed = validateConsultationPackages(raw);
+  if (parsed.ok) return parsed.packages;
+  const price =
+    typeof legacyPrice === 'number' && Number.isInteger(legacyPrice) && legacyPrice >= GIFT_CONSULTATIONS_MIN_PRICE && legacyPrice <= GIFT_CONSULTATIONS_MAX_PRICE
+      ? legacyPrice
+      : GIFT_CONSULTATIONS_DEFAULT_PRICE;
+  return [{ count: GIFT_CONSULTATIONS_COUNT, price }];
+}
+
+/// Скільки консультацій дає сертифікат. NULL (куплені до появи варіантів) = 3.
+export function giftConsultationsCount(cert: { consultationsCount?: number | null }): number {
+  const n = cert.consultationsCount;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : GIFT_CONSULTATIONS_COUNT;
+}
+
+/// Форми слова «консультація» після числа: [1, 2–4, 5+] — для `pluralForms` / `pluralUk`.
+export const CONSULTATIONS_FORMS_UK = ['консультація', 'консультації', 'консультацій'] as const;
+/// Знахідний відмінок («на 1 консультацію», «на 3 консультації», «на 5 консультацій»).
+export const CONSULTATIONS_ACC_FORMS_UK = ['консультацію', 'консультації', 'консультацій'] as const;
+
+export function consultationsAccUk(n: number): string {
+  return pluralUk(n, ...CONSULTATIONS_ACC_FORMS_UK);
+}
+
+/// «3 консультації з психологом» — колонка «Вид», заголовок PDF, живий вигляд на /gift.
+export function giftConsultationsLabel(n: number): string {
+  return `${n} ${pluralUk(n, ...CONSULTATIONS_FORMS_UK)} з психологом`;
+}
+
+/// Назва-знімок нового сертифіката (`GiftCertificate.title`): «Сертифікат на 5 консультацій з психологом».
+export function giftConsultationsTitle(n: number): string {
+  return `Сертифікат на ${n} ${consultationsAccUk(n)} з психологом`;
+}
+
+/// «Сертифікат дає право на N консультацій з будь-яким психологом Інституту.» — PDF і листи.
+export function giftConsultationsRightLine(n: number): string {
+  return `Сертифікат дає право на ${n} ${consultationsAccUk(n)} з будь-яким психологом Інституту.`;
+}
 
 /// За скільки днів до кінця строку дії нагадуємо про неактивований сертифікат.
 export const GIFT_EXPIRY_REMINDER_DAYS = 14;
@@ -74,8 +156,8 @@ export const GIFT_KIND_LABEL: Record<GiftKind, string> = {
 
 /// Назва сертифіката для колонки «Вид» у «Платежах» і «Логах» адмінки (Тип = «Сертифікат»).
 /// Єдине місце: обидві таблиці мають показувати однаковий напис.
-export function giftAdminLabel(cert: { kind: GiftKind | string; title: string }): string {
-  return cert.kind === 'CONSULTATIONS' ? `${GIFT_CONSULTATIONS_COUNT} консультації з психологом` : cert.title;
+export function giftAdminLabel(cert: { kind: GiftKind | string; title: string; consultationsCount?: number | null }): string {
+  return cert.kind === 'CONSULTATIONS' ? giftConsultationsLabel(giftConsultationsCount(cert)) : cert.title;
 }
 
 /// Дата закінчення: той самий день через N місяців (31.01 + 1 міс. → останній день лютого).
@@ -123,6 +205,19 @@ export function pluralForms(locale: string, n: number, forms: readonly [string, 
     return mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? forms[1] : forms[2];
   }
   return pluralUk(n, forms[0], forms[1], forms[2]);
+}
+
+/// Підставляє число в текст сторінки: `{n}` → число, `{<ключ>}` → форма слова з `forms[ключ]`
+/// для цього числа і мови (напр. `{consultations}`, `{consultationsAcc}`, `{meetings}`).
+export function fillCountText(
+  template: string,
+  locale: string,
+  n: number,
+  forms: Record<string, readonly [string, string, string]>,
+): string {
+  let out = template.replace(/\{n\}/g, String(n));
+  for (const [key, f] of Object.entries(forms)) out = out.split(`{${key}}`).join(pluralForms(locale, n, f));
+  return out;
 }
 
 export function monthsWord(n: number): string {

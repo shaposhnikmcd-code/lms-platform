@@ -31,8 +31,7 @@ import {
   GIFT_VALIDITY_MAX_MONTHS,
   GIFT_CONSULTATIONS_PRICE_SETTING_KEY,
   GIFT_CONSULTATIONS_DEFAULT_PRICE,
-  GIFT_CONSULTATIONS_TITLE,
-  GIFT_CONSULTATIONS_COUNT,
+  GIFT_CONSULTATION_PACKAGES_SETTING_KEY,
   GIFT_MAX_COURSES,
   GIFT_EXPIRY_REMINDER_DAYS,
   GIFT_HOME_STRIP_SETTING_KEY,
@@ -43,6 +42,14 @@ import {
   monthsWord,
   normalizeGiftCode,
   pluralUk,
+  validateConsultationPackages,
+  resolveConsultationPackages,
+  giftConsultationsCount,
+  giftConsultationsLabel,
+  giftConsultationsTitle,
+  giftConsultationsRightLine,
+  consultationsAccUk,
+  type GiftConsultationPackage,
   type GiftKind,
 } from '@/lib/giftCertificateRules';
 
@@ -64,8 +71,37 @@ export function getGiftValidityMonths(): Promise<number> {
   return readSetting(GIFT_VALIDITY_SETTING_KEY, GIFT_VALIDITY_DEFAULT_MONTHS, GIFT_VALIDITY_MIN_MONTHS, GIFT_VALIDITY_MAX_MONTHS);
 }
 
-export function getGiftConsultationsPrice(): Promise<number> {
+/// Стара ціна єдиного сертифіката «3 консультації» — лише запасне джерело для
+/// `getGiftConsultationPackages`, коли варіантів ще не збережено. Нових записів у цей ключ нема.
+function getLegacyConsultationsPrice(): Promise<number> {
   return readSetting(GIFT_CONSULTATIONS_PRICE_SETTING_KEY, GIFT_CONSULTATIONS_DEFAULT_PRICE, 1, 1000000);
+}
+
+/// Варіанти сертифіката на консультації, які бачить покупець (відсортовані за кількістю).
+/// Нема / зіпсоване налаштування → один запасний варіант «3 консультації» за старою ціною.
+export async function getGiftConsultationPackages(): Promise<GiftConsultationPackage[]> {
+  let raw: unknown = null;
+  try {
+    raw = (await prisma.appSetting.findUnique({ where: { key: GIFT_CONSULTATION_PACKAGES_SETTING_KEY } }))?.json ?? null;
+  } catch {
+    raw = null;
+  }
+  const parsed = validateConsultationPackages(raw);
+  if (parsed.ok) return parsed.packages;
+  return resolveConsultationPackages(raw, await getLegacyConsultationsPrice());
+}
+
+/// Зберігає варіанти з адмінки. Перевірка — та сама чиста функція, що й у формі.
+export async function saveGiftConsultationPackages(raw: unknown): Promise<{ ok: true; packages: GiftConsultationPackage[] } | { ok: false; error: string }> {
+  const parsed = validateConsultationPackages(raw);
+  if (!parsed.ok) return parsed;
+  const json = parsed.packages.map((p) => ({ count: p.count, price: p.price }));
+  await prisma.appSetting.upsert({
+    where: { key: GIFT_CONSULTATION_PACKAGES_SETTING_KEY },
+    create: { key: GIFT_CONSULTATION_PACKAGES_SETTING_KEY, value: 0, json },
+    update: { value: 0, json },
+  });
+  return parsed;
 }
 
 /// Чи показувати смужку про сертифікати на головній (вмикає/вимикає адмін).
@@ -95,6 +131,8 @@ export interface GiftSelection {
   kind: GiftKind;
   courseSlugs?: string[];
   bundleSlug?: string | null;
+  /// CONSULTATIONS: обраний варіант (кількість консультацій). Ціну сервер бере з налаштування.
+  consultationsCount?: number | null;
   promoCode?: string | null;
 }
 
@@ -116,9 +154,16 @@ export interface GiftQuote {
   promoId: string | null;
   courseSlugs: string[];
   bundleId: string | null;
+  /// CONSULTATIONS: кількість консультацій обраного варіанта; для інших видів null.
+  consultationsCount: number | null;
 }
 
-export type GiftQuoteResult = { ok: true; quote: GiftQuote } | { ok: false; error: string };
+/// `code` — машинний код відмови, за яким сторінка показує свій текст.
+export type GiftQuoteResult = { ok: true; quote: GiftQuote } | { ok: false; error: string; code?: string };
+
+/// Обраного варіанта консультацій уже нема в налаштуваннях (адмін змінив їх, поки сторінка
+/// була відкрита) — сторінка просить оновитись.
+export const GIFT_CONSULTATIONS_UNAVAILABLE = 'consultations_package_unavailable';
 
 /// Рахує, скільки коштує подарунок, — лише на сервері, тими самими функціями, що й
 /// звичайна купівля курсу/пакета («ціна стандартна, промокоди та акції також діють»).
@@ -126,19 +171,28 @@ export async function quoteGift(sel: GiftSelection): Promise<GiftQuoteResult> {
   const promo = typeof sel.promoCode === 'string' && sel.promoCode.trim() ? sel.promoCode.trim() : null;
 
   if (sel.kind === 'CONSULTATIONS') {
-    const price = await getGiftConsultationsPrice();
+    // Промокод на консультації не діє (як і до появи варіантів): ціна — рівно ціна варіанта.
+    const packages = await getGiftConsultationPackages();
+    const wanted = sel.consultationsCount;
+    // Без кількості (сторінка, відкрита до появи варіантів) — лише коли варіант один.
+    const pkg = wanted == null ? (packages.length === 1 ? packages[0] : undefined) : packages.find((p) => p.count === wanted);
+    if (!pkg) {
+      return { ok: false, code: GIFT_CONSULTATIONS_UNAVAILABLE, error: 'Цей варіант сертифіката більше недоступний — оновіть сторінку' };
+    }
+    const title = giftConsultationsTitle(pkg.count);
     return {
       ok: true,
       quote: {
         kind: 'CONSULTATIONS',
-        title: GIFT_CONSULTATIONS_TITLE,
-        lines: [{ slug: null, title: GIFT_CONSULTATIONS_TITLE, basePrice: price, price }],
-        basePrice: price,
-        total: price,
+        title,
+        lines: [{ slug: null, title, basePrice: pkg.price, price: pkg.price }],
+        basePrice: pkg.price,
+        total: pkg.price,
         promoApplied: false,
         promoId: null,
         courseSlugs: [],
         bundleId: null,
+        consultationsCount: pkg.count,
       },
     };
   }
@@ -164,6 +218,7 @@ export async function quoteGift(sel: GiftSelection): Promise<GiftQuoteResult> {
         promoId,
         courseSlugs: [],
         bundleId: resolved.bundleId,
+        consultationsCount: null,
       },
     };
   }
@@ -198,6 +253,7 @@ export async function quoteGift(sel: GiftSelection): Promise<GiftQuoteResult> {
       promoId,
       courseSlugs: slugs,
       bundleId: null,
+      consultationsCount: null,
     },
   };
 }
@@ -241,7 +297,7 @@ export interface CreateGiftInput extends GiftSelection {
 
 export type CreateGiftResult =
   | { ok: true; certificate: GiftCertificate }
-  | { ok: false; error: string };
+  | { ok: false; error: string; code?: string };
 
 export async function createGiftCertificate(input: CreateGiftInput): Promise<CreateGiftResult> {
   let quoted = await quoteGift(input);
@@ -274,6 +330,7 @@ export async function createGiftCertificate(input: CreateGiftInput): Promise<Cre
           kind: quote.kind,
           courseSlugs: quote.courseSlugs,
           bundleId: quote.bundleId,
+          consultationsCount: quote.consultationsCount,
           title: quote.title,
           amount,
           basePrice: quote.basePrice,
@@ -291,7 +348,12 @@ export async function createGiftCertificate(input: CreateGiftInput): Promise<Cre
           locale: input.locale && ['uk', 'en', 'pl'].includes(input.locale) ? input.locale : 'uk',
         },
       });
-      await logGiftEvent(certificate.id, 'created', null, { amount, basePrice: quote.basePrice, delivery: input.delivery });
+      await logGiftEvent(certificate.id, 'created', null, {
+        amount,
+        basePrice: quote.basePrice,
+        delivery: input.delivery,
+        ...(quote.consultationsCount ? { consultationsCount: quote.consultationsCount } : {}),
+      });
       return { ok: true, certificate };
     } catch (e) {
       // Збіг коду (unique) — генеруємо інший. Будь-що інше — нагору.
@@ -454,8 +516,9 @@ export async function buildGiftPdf(cert: GiftCertificate): Promise<Uint8Array> {
     kind: cert.kind,
     code: cert.code,
     // Під заголовком «Подарунковий сертифікат» слово «сертифікат» удруге не пишемо.
-    title: cert.kind === 'CONSULTATIONS' ? `${GIFT_CONSULTATIONS_COUNT} консультації з психологом` : cert.kind === 'COURSES' && cert.courseSlugs.length > 1 ? `${cert.courseSlugs.length} ${pluralUk(cert.courseSlugs.length, 'онлайн-курс', 'онлайн-курси', 'онлайн-курсів')} Інституту` : cert.title,
+    title: cert.kind === 'CONSULTATIONS' ? giftConsultationsLabel(giftConsultationsCount(cert)) : cert.kind === 'COURSES' && cert.courseSlugs.length > 1 ? `${cert.courseSlugs.length} ${pluralUk(cert.courseSlugs.length, 'онлайн-курс', 'онлайн-курси', 'онлайн-курсів')} Інституту` : cert.title,
     lines,
+    consultationsCount: cert.kind === 'CONSULTATIONS' ? giftConsultationsCount(cert) : undefined,
     recipientName: cert.recipientName,
     message: cert.message,
     expiresAt: cert.expiresAt,
@@ -493,7 +556,7 @@ function contentsHtml(cert: GiftCertificate): string {
 
 function howToUseHtml(cert: GiftCertificate): string {
   if (cert.kind === 'CONSULTATIONS') {
-    return `<p>Щоб записатись на консультацію, напишіть нам на <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> — ми допоможемо обрати психолога і час. Сертифікат дає право на 3 консультації з будь-яким психологом Інституту.</p>`;
+    return `<p>Щоб записатись на консультацію, напишіть нам на <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> — ми допоможемо обрати психолога і час. ${giftConsultationsRightLine(giftConsultationsCount(cert))}</p>`;
   }
   const url = giftActivationUrl(cert.code);
   return `<p>Код сертифіката: <strong style="font-size:17px;letter-spacing:1px">${esc(cert.code)}</strong></p>
@@ -627,7 +690,7 @@ async function notifyStaffConsultationsGift(cert: GiftCertificate): Promise<void
     const link = giftAdminLink(cert);
     const row = (k: string, v: string) => `<tr><td style="padding:3px 14px 3px 0;color:#78716c;white-space:nowrap">${esc(k)}</td><td style="padding:3px 0">${v}</td></tr>`;
     const body = `
-      <p>На сайті купили подарунковий сертифікат на 3 консультації з психологом. Отримувач напише на цю скриньку, щоб записатись.</p>
+      <p>На сайті купили подарунковий сертифікат на ${giftConsultationsCount(cert)} ${consultationsAccUk(giftConsultationsCount(cert))} з психологом. Отримувач напише на цю скриньку, щоб записатись.</p>
       <table style="border-collapse:collapse;font-size:14px;margin:10px 0 4px">
         ${row('Номер', `<strong>${esc(cert.code)}</strong>`)}
         ${row('Покупець', `${esc(cert.buyerName)} · ${esc(cert.buyerEmail)}${cert.buyerPhone ? ` · ${esc(cert.buyerPhone)}` : ''}`)}
@@ -711,7 +774,7 @@ export async function sendGiftExpiryReminders(maxBatch = 50): Promise<{ due: num
 
       const targets = new Set<string>([cert.buyerEmail.toLowerCase()]);
       if (cert.delivery === 'TO_RECIPIENT' && cert.recipientEmail && cert.recipientSentAt) targets.add(cert.recipientEmail.toLowerCase());
-      const left = GIFT_CONSULTATIONS_COUNT - cert.consultationsUsed;
+      const left = Math.max(0, giftConsultationsCount(cert) - cert.consultationsUsed);
       const body = `
         <p>Доброго дня!</p>
         <p>Нагадуємо: подарунковий сертифікат дійсний до <strong>${esc(formatGiftDate(cert.expiresAt))}</strong>${cert.kind === 'CONSULTATIONS' ? ` — невикористаних консультацій: ${left}` : ', і його ще не активовано'}.</p>
@@ -916,6 +979,32 @@ export async function retryGiftProvisioning(maxBatch = 20): Promise<{ tried: num
   return { tried: stuck.length, fixed };
 }
 
+// ───────────────────────────── консультації ─────────────────────────────
+
+/// Адмін відмічає, скільки консультацій використано: 0…`giftConsultationsCount(cert)`.
+/// Використано всі — сертифікат REDEEMED; менше — знову ACTIVE.
+export async function setGiftConsultationsUsed(
+  cert: GiftCertificate,
+  used: unknown,
+  actor: string | null,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (cert.kind !== 'CONSULTATIONS') return { ok: false, error: 'Це не сертифікат на консультації' };
+  const total = giftConsultationsCount(cert);
+  if (typeof used !== 'number' || !Number.isInteger(used) || used < 0 || used > total) return { ok: false, error: `Кількість — від 0 до ${total}` };
+  if (cert.paymentStatus !== 'PAID' || cert.status === 'CANCELLED' || cert.status === 'PENDING') return { ok: false, error: 'Сертифікат не оплачено або скасовано' };
+  const done = used >= total;
+  await prisma.giftCertificate.update({
+    where: { id: cert.id },
+    data: {
+      consultationsUsed: used,
+      status: done ? 'REDEEMED' : 'ACTIVE',
+      redeemedAt: done ? (cert.redeemedAt ?? new Date()) : null,
+    },
+  });
+  await logGiftEvent(cert.id, 'consultation_used', actor, { from: cert.consultationsUsed, to: used, total });
+  return { ok: true };
+}
+
 // ───────────────────────────── публічний вигляд ─────────────────────────────
 
 /// Те, що можна показати будь-кому, хто знає код: стан і склад сертифіката.
@@ -935,6 +1024,7 @@ export async function loadPublicGift(rawCode: string) {
     courses: contents.slugs.map((slug) => ({ slug, title: courseTitle(slug) })),
     choicePool: contents.choicePool.map((slug) => ({ slug, title: courseTitle(slug) })),
     choiceCount: contents.choiceCount,
+    consultationsCount: cert.kind === 'CONSULTATIONS' ? giftConsultationsCount(cert) : null,
     recipientName: cert.recipientName,
     message: cert.message,
     expiresAt: cert.expiresAt?.toISOString() ?? null,

@@ -4,7 +4,7 @@ import { buildPageMetadata } from '@/lib/seo';
 import { getTranslatedContent } from '@/lib/translate';
 import { COURSES_CATALOG } from '@/lib/coursesCatalog';
 import { getEffectiveCoursePrices } from '@/lib/coursePrice';
-import { getGiftValidityMonths, getGiftConsultationsPrice, courseTitle } from '@/lib/giftCertificates';
+import { getGiftValidityMonths, getGiftConsultationPackages, courseTitle } from '@/lib/giftCertificates';
 import { giftContent } from './_content/uk';
 import { giftMaxDeliverDays } from '@/lib/giftCertificateRules';
 import GiftPurchaseClient from './_components/GiftPurchaseClient';
@@ -14,7 +14,7 @@ const getContent = getTranslatedContent(giftContent, 'gift-page', {
   pl: () => import('./_content/pl').then((m) => m.default),
 });
 
-// Ціни курсів і пакетів, строк дії й ціна консультацій читаються з БД на кожен запит.
+// Ціни курсів і пакетів, строк дії й варіанти консультацій читаються з БД на кожен запит.
 export const revalidate = 0;
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
@@ -28,12 +28,12 @@ export default async function GiftPage({
   searchParams,
 }: {
   params: Promise<{ locale: string }>;
-  searchParams: Promise<{ course?: string; bundle?: string; kind?: string }>;
+  searchParams: Promise<{ course?: string; bundle?: string; kind?: string; count?: string }>;
 }) {
   const { locale } = await params;
   const sp = await searchParams;
   const content = await getContent(locale);
-  const [prices, bundles, validityMonths, consultationsPrice] = await Promise.all([
+  const [prices, bundles, validityMonths, consultationPackages] = await Promise.all([
     getEffectiveCoursePrices(),
     prisma.bundle.findMany({
       where: { published: true, suspendedAt: null },
@@ -41,7 +41,7 @@ export default async function GiftPage({
       select: { slug: true, title: true, price: true, type: true, freeCount: true, courses: { select: { courseSlug: true, isFree: true } } },
     }),
     getGiftValidityMonths(),
-    getGiftConsultationsPrice(),
+    getGiftConsultationPackages(),
   ]);
 
   const courses = COURSES_CATALOG.map((c) => ({ slug: c.slug, title: c.titleUk, price: prices.get(c.slug) ?? c.price, icon: c.icon }))
@@ -57,6 +57,9 @@ export default async function GiftPage({
     }));
 
   const initialKind = sp.kind === 'consultations' ? 'CONSULTATIONS' : sp.bundle ? 'BUNDLE' : 'COURSES';
+  // Обраний варіант консультацій: `?count=N`, якщо такий є; інакше перший (найменший).
+  const wantedCount = Number(sp.count);
+  const initialConsultations = consultationPackages.find((p) => p.count === wantedCount)?.count ?? consultationPackages[0].count;
 
   return (
     <GiftPurchaseClient
@@ -66,7 +69,8 @@ export default async function GiftPage({
       bundles={bundleOptions}
       validityMonths={validityMonths}
       maxDeliverDays={giftMaxDeliverDays(validityMonths)}
-      consultationsPrice={consultationsPrice}
+      consultationPackages={consultationPackages}
+      initialConsultations={initialConsultations}
       initialKind={initialKind}
       initialCourse={sp.course && courses.some((c) => c.slug === sp.course) ? sp.course : null}
       initialBundle={sp.bundle && bundleOptions.some((b) => b.slug === sp.bundle) ? sp.bundle : null}

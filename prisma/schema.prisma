@@ -1363,6 +1363,9 @@ model CategoryPromoOverride {
 model AppSetting {
   key       String   @id
   value     Int
+  /// Налаштування, яке не вміщається в одне число (напр. `giftConsultationPackages` —
+  /// масив варіантів сертифіката на консультації). Для таких рядків `value` = 0.
+  json      Json?
   updatedAt DateTime @updatedAt
 }
 
@@ -1529,7 +1532,11 @@ model GiftCertificate {
   /// Доступи видані повністю (Enrollment + SendPulse). NULL при REDEEMED → recon-cron добирає.
   provisionedAt  DateTime?
   provisionError String?
-  /// CONSULTATIONS: скільки консультацій із трьох уже використано (відмічає адмін).
+  /// CONSULTATIONS: скільки консультацій дає сертифікат — фіксується в момент купівлі з
+  /// обраного варіанта (AppSetting `giftConsultationPackages`). NULL у старих = 3; читати
+  /// лише через `giftConsultationsCount` (lib/giftCertificateRules.ts).
+  consultationsCount Int?
+  /// CONSULTATIONS: скільки консультацій із `consultationsCount` уже використано (відмічає адмін).
   consultationsUsed Int                @default(0)
   adminNote      String?
   locale         String                @default("uk")

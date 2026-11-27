@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useRouter } from '@/i18n/navigation';
 import type { GiftContent } from '../_content/uk';
-import { pluralForms, pluralUk, kyivDateOffset, normalizeGiftCode, GIFT_MESSAGE_MAX, GIFT_NAME_MAX, type GiftKind } from '@/lib/giftCertificateRules';
+import {
+  pluralForms, pluralUk, kyivDateOffset, normalizeGiftCode, fillCountText, giftConsultationsLabel,
+  GIFT_MESSAGE_MAX, GIFT_NAME_MAX, type GiftKind, type GiftConsultationPackage,
+} from '@/lib/giftCertificateRules';
 
 /// Сторінка купівлі подарункового сертифіката: перший екран із сертифікатом → що можна
 /// подарувати → як це працює → конструктор (що подарувати → як вручити → дані покупця,
@@ -22,7 +25,9 @@ interface Props {
   validityMonths: number;
   /// На скільки днів наперед можна відкласти лист отримувачу (рахує сервер зі строку дії).
   maxDeliverDays: number;
-  consultationsPrice: number;
+  /// Варіанти сертифіката на консультації (кількість + ціна) — задає адмін; щонайменше один.
+  consultationPackages: GiftConsultationPackage[];
+  initialConsultations: number;
   initialKind: GiftKind;
   initialCourse: string | null;
   initialBundle: string | null;
@@ -93,12 +98,13 @@ const Icon = {
 };
 
 export default function GiftPurchaseClient({
-  content: t, locale, courses, bundles, validityMonths, maxDeliverDays, consultationsPrice, initialKind, initialCourse, initialBundle,
+  content: t, locale, courses, bundles, validityMonths, maxDeliverDays, consultationPackages, initialConsultations, initialKind, initialCourse, initialBundle,
 }: Props) {
   const router = useRouter();
   const [kind, setKind] = useState<GiftKind>(initialKind);
   const [selected, setSelected] = useState<string[]>(initialCourse ? [initialCourse] : []);
   const [bundleSlug, setBundleSlug] = useState<string | null>(initialBundle);
+  const [consultCount, setConsultCount] = useState<number>(initialConsultations);
   const [delivery, setDelivery] = useState<'TO_RECIPIENT' | 'TO_BUYER'>('TO_RECIPIENT');
   const [recipientName, setRecipientName] = useState('');
   const [recipientEmail, setRecipientEmail] = useState('');
@@ -112,8 +118,12 @@ export default function GiftPurchaseClient({
   const [promoCode, setPromoCode] = useState('');
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
+  /// Для якої кількості консультацій порахована відповідь сервера (інакше стара ціна лишалась під новим вибором).
+  const [quoteConsultCount, setQuoteConsultCount] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /// Сервер не порахував ціну, бо обраного варіанта консультацій уже нема.
+  const [quoteError, setQuoteError] = useState<string | null>(null);
   const [haveCode, setHaveCode] = useState('');
   const [haveCodeError, setHaveCodeError] = useState(false);
   const quoteSeq = useRef(0);
@@ -123,8 +133,9 @@ export default function GiftPurchaseClient({
 
   // Ціну рахує сервер. Запит — із затримкою, щоб не смикати його на кожну літеру пошти.
   useEffect(() => {
-    if (!hasSelection) { setQuote(null); return; }
+    if (!hasSelection) { setQuote(null); setQuoteError(null); return; }
     const seq = ++quoteSeq.current;
+    const askedCount = consultCount;
     setQuoteLoading(true);
     const timer = setTimeout(async () => {
       try {
@@ -132,14 +143,16 @@ export default function GiftPurchaseClient({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            action: 'quote', kind, courseSlugs: selected, bundleSlug,
+            action: 'quote', kind, courseSlugs: selected, bundleSlug, consultationsCount: consultCount,
             promoCode: kind === 'CONSULTATIONS' ? '' : promoCode,
             recipientEmail: delivery === 'TO_RECIPIENT' && recipientEmailValid ? recipientEmail.trim() : '',
           }),
         });
-        const data = (await res.json().catch(() => ({}))) as Quote & { error?: string };
+        const data = (await res.json().catch(() => ({}))) as Quote & { error?: string; code?: string };
         if (seq !== quoteSeq.current) return;
         setQuote(res.ok && Array.isArray(data.lines) ? data : null);
+        setQuoteConsultCount(askedCount);
+        setQuoteError(!res.ok && data.code === 'consultations_package_unavailable' ? t.consultationsUnavailable : null);
       } catch {
         if (seq === quoteSeq.current) setQuote(null);
       } finally {
@@ -147,7 +160,7 @@ export default function GiftPurchaseClient({
       }
     }, 450);
     return () => clearTimeout(timer);
-  }, [kind, selected, bundleSlug, promoCode, delivery, recipientEmail, recipientEmailValid, hasSelection]);
+  }, [kind, selected, bundleSlug, consultCount, promoCode, delivery, recipientEmail, recipientEmailValid, hasSelection, t.consultationsUnavailable]);
 
   const validityText = useMemo(
     () => t.validity.replace('{months}', String(validityMonths)).replace('{monthsWord}', pluralForms(locale, validityMonths, t.monthsForms)),
@@ -157,18 +170,32 @@ export default function GiftPurchaseClient({
   // Що буде написано на сертифікаті — тими самими словами, що й у PDF (він українською
   // для всіх мов сайту): один курс — його назва, кілька — «N онлайн-курсів Інституту».
   const previewTitle = useMemo(() => {
-    if (kind === 'CONSULTATIONS') return '3 консультації з психологом';
+    if (kind === 'CONSULTATIONS') return giftConsultationsLabel(consultCount);
     if (kind === 'BUNDLE') return bundles.find((b) => b.slug === bundleSlug)?.title ?? '';
     if (selected.length === 1) return courses.find((c) => c.slug === selected[0])?.title ?? '';
     if (selected.length > 1) return `${selected.length} ${pluralUk(selected.length, 'онлайн-курс', 'онлайн-курси', 'онлайн-курсів')} Інституту`;
     return '';
-  }, [kind, bundles, bundleSlug, courses, selected]);
+  }, [kind, bundles, bundleSlug, courses, selected, consultCount]);
+
+  /// Тексти про консультації з числом обраного варіанта і правильною формою слова.
+  const consultForms = { consultations: t.consultationsForms, consultationsAcc: t.consultationsAccForms, meetings: t.meetingsForms };
+  const consultText = (tpl: string, n: number) => fillCountText(tpl, locale, n, consultForms);
+  const consultPkg = consultationPackages.find((p) => p.count === consultCount) ?? consultationPackages[0];
 
   const toggleCourse = (slug: string) =>
     setSelected((prev) => (prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug]));
 
+  // Консультації: назва й ціна варіанта — одразу з даних сторінки; відповідь сервера лише підтверджує
+  // (інша сума — показуємо її). Відповідь на інший варіант, ніж обраний зараз, не береться.
+  const isConsult = kind === 'CONSULTATIONS';
+  const confirmedQuote = isConsult ? (quoteConsultCount === consultCount ? quote : null) : quote;
+  const summaryLines = confirmedQuote?.lines ?? (isConsult && consultPkg && !quoteError
+    ? [{ title: giftConsultationsLabel(consultCount), basePrice: consultPkg.price, price: consultPkg.price }]
+    : []);
+  const summaryTotal = confirmedQuote ? confirmedQuote.total : isConsult && consultPkg && !quoteError ? consultPkg.price : null;
+
   const canPay =
-    hasSelection && !!quote && !submitting &&
+    hasSelection && !!confirmedQuote && !submitting &&
     buyerName.trim().length >= 2 && EMAIL_RE.test(buyerEmail.trim()) &&
     (delivery === 'TO_BUYER' || (recipientEmailValid && (deliverMode === 'now' || !!deliverOn)));
 
@@ -182,7 +209,7 @@ export default function GiftPurchaseClient({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'create', kind, courseSlugs: selected, bundleSlug,
+          action: 'create', kind, courseSlugs: selected, bundleSlug, consultationsCount: consultCount,
           promoCode: kind === 'CONSULTATIONS' ? '' : promoCode,
           buyerName, buyerEmail, buyerPhone, delivery,
           recipientName, recipientEmail: delivery === 'TO_RECIPIENT' ? recipientEmail : '',
@@ -190,7 +217,8 @@ export default function GiftPurchaseClient({
           deliverOn: delivery === 'TO_RECIPIENT' && deliverMode === 'later' ? deliverOn : '',
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as { orderReference?: string; amount?: number; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { orderReference?: string; amount?: number; error?: string; code?: string };
+      if (data.code === 'consultations_package_unavailable') throw new Error(t.consultationsUnavailable);
       if (!res.ok || !data.orderReference) throw new Error(data.error || t.payError);
 
       const payRes = await fetch('/api/wayforpay', {
@@ -238,6 +266,10 @@ export default function GiftPurchaseClient({
   const from = (n: number) => t.priceFrom.replace('{price}', money(n));
   const minCourse = courses.length ? Math.min(...courses.map((c) => c.price)) : 0;
   const minBundle = bundles.length ? Math.min(...bundles.map((b) => b.price)) : 0;
+  const consultMany = consultationPackages.length > 1;
+  const consultMin = consultationPackages[0];
+  const consultMax = consultationPackages[consultationPackages.length - 1];
+  const minConsult = Math.min(...consultationPackages.map((p) => p.price));
   const [titleBefore, titleEm, titleAfter] = t.heroTitle.split(/<em>|<\/em>/);
   /// «1. Що подарувати» → номер окремо золотим, назва поруч.
   const stepParts = (s: string) => { const m = s.match(/^(\d+)\.\s*(.*)$/); return m ? { n: m[1], text: m[2] } : { n: '', text: s }; };
@@ -268,7 +300,16 @@ export default function GiftPurchaseClient({
     ...(bundles.length > 0
       ? [{ k: 'BUNDLE' as GiftKind, title: t.kindBundleTitle, text: t.kindBundleText, meta: t.kindBundleMeta.replace('{n}', String(bundles.length)), price: from(minBundle), icon: Icon.stack }]
       : []),
-    { k: 'CONSULTATIONS', title: t.kindConsultTitle, text: t.kindConsultText, meta: t.kindConsultMeta, price: money(consultationsPrice), icon: Icon.talk },
+    {
+      k: 'CONSULTATIONS',
+      title: t.kindConsultTitle,
+      text: consultMany ? t.kindConsultTextMany : consultText(t.kindConsultText, consultMin.count),
+      meta: consultMany
+        ? consultText(t.kindConsultMetaRange, consultMax.count).replace('{min}', String(consultMin.count)).replace('{max}', String(consultMax.count))
+        : consultText(t.kindConsultMeta, consultMin.count),
+      price: consultMany ? from(minConsult) : money(consultMin.price),
+      icon: Icon.talk,
+    },
   ];
   /// Середня з трьох карток — темна; коли пакетів немає і карток дві, обидві світлі.
   const darkIndex = kinds.length === 3 ? 1 : -1;
@@ -427,12 +468,35 @@ export default function GiftPurchaseClient({
                 </>
               )}
 
-              {kind === 'CONSULTATIONS' && (
+              {kind === 'CONSULTATIONS' && !consultMany && (
                 <div className="rounded-[14px] border-2 border-[#B8891F] bg-[#FBF3DF] px-5 py-5">
-                  <p className="text-[26px] leading-tight text-[#1C3A2E]" style={{ fontFamily: SERIF }}>{t.consultationsTitle}</p>
-                  <p className="text-[15px] text-[#47594F] mt-2 leading-relaxed">{t.consultationsText}</p>
-                  <p className="text-xl font-bold mt-3 tabular-nums text-[#1C3A2E]">{money(consultationsPrice)}</p>
+                  <p className="text-[26px] leading-tight text-[#1C3A2E]" style={{ fontFamily: SERIF }}>{consultText(t.consultationsTitle, consultPkg.count)}</p>
+                  <p className="text-[15px] text-[#47594F] mt-2 leading-relaxed">{consultText(t.consultationsText, consultPkg.count)}</p>
+                  <p className="text-xl font-bold mt-3 tabular-nums text-[#1C3A2E]">{money(consultPkg.price)}</p>
                 </div>
+              )}
+
+              {kind === 'CONSULTATIONS' && consultMany && (
+                <fieldset data-gift-consult-options>
+                  <legend className="text-sm text-[#5F6F67] mb-4">{t.consultationsChoose}</legend>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {consultationPackages.map((p) => {
+                      const active = consultPkg.count === p.count;
+                      return (
+                        <label key={p.count} className={choice(active)} data-gift-consult-option={p.count}>
+                          <span className="flex items-center gap-3.5">
+                            <input type="radio" name="consultations" checked={active} onChange={() => setConsultCount(p.count)} className="w-5 h-5 shrink-0 accent-[#1C3A2E]" />
+                            <span className="min-w-0">
+                              <span className="block text-[15.5px] font-semibold leading-snug text-[#1C3A2E]">{consultText(t.consultationsTitle, p.count)}</span>
+                              <span className="block text-sm text-[#5F6F67] mt-0.5 tabular-nums">{money(p.price)}</span>
+                            </span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[15px] text-[#47594F] mt-4 leading-relaxed">{consultText(t.consultationsText, consultPkg.count)}</p>
+                </fieldset>
               )}
             </section>
 
@@ -545,7 +609,7 @@ export default function GiftPurchaseClient({
             ) : (
               <>
                 <ul className="mt-6 space-y-2.5 text-[15px]" style={{ color: '#D5DDD8' }}>
-                  {(quote?.lines ?? []).map((l) => (
+                  {summaryLines.map((l) => (
                     <li key={l.title} className="flex justify-between gap-4">
                       <span>{l.title}</span>
                       <span className="whitespace-nowrap tabular-nums">
@@ -575,12 +639,14 @@ export default function GiftPurchaseClient({
                 <div className="mt-5 pt-5 flex justify-between items-baseline gap-4" style={{ borderTop: '1px solid rgba(250,246,240,0.18)' }}>
                   <span className="text-[15px]" style={{ color: '#B9C6BF' }}>{t.total}</span>
                   <span className="text-[42px] leading-none tabular-nums whitespace-nowrap" style={{ color: GOLD_SOFT, fontFamily: SERIF }} data-gift-total>
-                    {quote ? money(quote.total) : quoteLoading ? '…' : '—'}
+                    {summaryTotal !== null ? money(summaryTotal) : quoteLoading ? '…' : '—'}
                   </span>
                 </div>
                 <p className="mt-3 text-[13px]" style={{ color: '#B9C6BF' }}>{validityText}</p>
               </>
             )}
+
+            {quoteError && <p className="mt-4 text-sm" style={{ color: '#FCA5A5' }} data-gift-quote-error>{quoteError}</p>}
 
             {error && <p className="mt-4 text-sm" style={{ color: '#FCA5A5' }}>{error}</p>}
             <button type="submit" disabled={!canPay}

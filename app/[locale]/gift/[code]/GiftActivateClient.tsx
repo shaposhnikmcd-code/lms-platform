@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { PublicGift } from '@/lib/giftCertificates';
 import type { GiftContent } from '../_content/uk';
-import { formatGiftDate, pluralForms, GIFT_NAME_MAX } from '@/lib/giftCertificateRules';
+import { formatGiftDate, pluralForms, fillCountText, giftConsultationsCount, GIFT_NAME_MAX } from '@/lib/giftCertificateRules';
 
 /// Картка сертифіката + форма активації. Доступ відкривається на пошту, яку вкаже людина:
 /// сайт заводить запис про навчання і шле подію в навчальну платформу, а та — лист із входом.
@@ -96,7 +96,12 @@ export default function GiftActivateClient({ gift, content: t, locale }: { gift:
             <p className="text-sm font-semibold text-emerald-700">✓ {t.statusGenuine}{gift.expiresAt ? ` · ${t.activateValidUntil.replace('{date}', formatGiftDate(gift.expiresAt))}` : ''}</p>
 
             {gift.kind === 'CONSULTATIONS' ? (
-              <p className="mt-4 text-gray-700 leading-relaxed">{t.activateConsultations}</p>
+              <p className="mt-4 text-gray-700 leading-relaxed">
+                {fillCountText(t.activateConsultations, locale, gift.consultationsCount ?? giftConsultationsCount({}), {
+                  consultations: t.consultationsForms,
+                  consultationsAcc: t.consultationsAccForms,
+                })}
+              </p>
             ) : (
               <form
                 className="mt-5 space-y-5"

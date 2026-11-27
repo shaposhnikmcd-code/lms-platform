@@ -136,7 +136,7 @@ export default async function PaymentLogsPage({
         }),
         prisma.giftCertificate.findMany({
           where: { orderReference: { in: allOrderRefs } },
-          select: { orderReference: true, kind: true, title: true, buyerName: true, buyerEmail: true, buyerPhone: true },
+          select: { orderReference: true, kind: true, title: true, consultationsCount: true, buyerName: true, buyerEmail: true, buyerPhone: true },
         }),
       ])
     : [[], [], []];

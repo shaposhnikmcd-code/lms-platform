@@ -58,7 +58,7 @@ export default async function AdminPayments() {
       orderBy: { createdAt: 'desc' },
       take: MAX_ROWS,
       select: {
-        id: true, createdAt: true, code: true, kind: true, title: true, amount: true, basePrice: true,
+        id: true, createdAt: true, code: true, kind: true, title: true, consultationsCount: true, amount: true, basePrice: true,
         paymentStatus: true, status: true, orderReference: true, buyerName: true, buyerEmail: true,
         buyerPhone: true, provisionedAt: true, provisionError: true, adminNote: true,
       },

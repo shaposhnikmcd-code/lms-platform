@@ -3,7 +3,9 @@ import prisma from '@/lib/prisma';
 import { isAdmin, getAdminActor } from '@/lib/adminAuth';
 import {
   getGiftValidityMonths,
-  getGiftConsultationsPrice,
+  getGiftConsultationPackages,
+  saveGiftConsultationPackages,
+  setGiftConsultationsUsed,
   getGiftHomeStrip,
   onGiftPaid,
   logGiftEvent,
@@ -17,8 +19,6 @@ import {
   GIFT_VALIDITY_SETTING_KEY,
   GIFT_VALIDITY_MIN_MONTHS,
   GIFT_VALIDITY_MAX_MONTHS,
-  GIFT_CONSULTATIONS_PRICE_SETTING_KEY,
-  GIFT_CONSULTATIONS_COUNT,
   GIFT_HOME_STRIP_SETTING_KEY,
   GIFT_NAME_MAX,
   kyivDateOffset,
@@ -28,10 +28,11 @@ import { revalidateLocalized } from '@/lib/revalidatePaths';
 import { revalidatePath } from 'next/cache';
 
 /// Адмінка подарункових сертифікатів (/dashboard/admin/gift-certificates). Лише ADMIN.
-/// GET  — усі сертифікати + налаштування (строк дії нових, ціна консультацій).
+/// GET  — усі сертифікати + налаштування (строк дії нових, варіанти консультацій).
 /// POST — `{ action, id?, ... }`:
 ///   set_validity { months }            строк дії НОВИХ сертифікатів (видані не змінюються)
-///   set_consultations_price { price }
+///   set_consultation_packages { packages: [{ count, price }] }
+///                                      варіанти сертифіката на консультації (лише для нових покупок)
 ///   set_home_strip { on }              смужка про сертифікати на головній
 ///   change_recipient { id, email, name?, resend? }
 ///   set_deliver_at { id, date }        перенести день вручення отримувачу (YYYY-MM-DD)
@@ -41,7 +42,7 @@ import { revalidatePath } from 'next/cache';
 ///   mark_paid { id }                   оплата надійшла, а підтвердження від WFP загубилось
 ///   redeem_manual { id, email }        активувати за людину (через підтримку)
 ///   reprovision { id }                 видати доступ ще раз
-///   consultation_used { id, used }     скільки консультацій із 3 використано
+///   consultation_used { id, used }     скільки консультацій використано (0…кількість у сертифікаті)
 ///   note { id, text }
 
 export const dynamic = 'force-dynamic';
@@ -62,13 +63,13 @@ async function listAll() {
 }
 
 async function payload() {
-  const [certificates, validityMonths, consultationsPrice, homeStrip] = await Promise.all([
+  const [certificates, validityMonths, consultationPackages, homeStrip] = await Promise.all([
     listAll(),
     getGiftValidityMonths(),
-    getGiftConsultationsPrice(),
+    getGiftConsultationPackages(),
     getGiftHomeStrip(),
   ]);
-  return { certificates, settings: { validityMonths, consultationsPrice, homeStrip } };
+  return { certificates, settings: { validityMonths, consultationPackages, homeStrip } };
 }
 
 export async function GET(req: NextRequest) {
@@ -98,14 +99,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(await payload());
     }
 
-    if (action === 'set_consultations_price') {
-      const price = body.price;
-      if (typeof price !== 'number' || !Number.isInteger(price) || price < 1 || price > 1000000) return bad('Ціна — ціле число гривень');
-      await prisma.appSetting.upsert({
-        where: { key: GIFT_CONSULTATIONS_PRICE_SETTING_KEY },
-        create: { key: GIFT_CONSULTATIONS_PRICE_SETTING_KEY, value: price },
-        update: { value: price },
-      });
+    if (action === 'set_consultation_packages') {
+      const saved = await saveGiftConsultationPackages(body.packages);
+      if (!saved.ok) return bad(saved.error);
       revalidateLocalized('/gift');
       return NextResponse.json(await payload());
     }
@@ -232,20 +228,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'consultation_used') {
-      const used = body.used;
-      if (cert.kind !== 'CONSULTATIONS') return bad('Це не сертифікат на консультації');
-      if (typeof used !== 'number' || !Number.isInteger(used) || used < 0 || used > GIFT_CONSULTATIONS_COUNT) return bad('Кількість — від 0 до 3');
-      if (cert.paymentStatus !== 'PAID' || cert.status === 'CANCELLED' || cert.status === 'PENDING') return bad('Сертифікат не оплачено або скасовано');
-      const done = used >= GIFT_CONSULTATIONS_COUNT;
-      await prisma.giftCertificate.update({
-        where: { id },
-        data: {
-          consultationsUsed: used,
-          status: done ? 'REDEEMED' : 'ACTIVE',
-          redeemedAt: done ? (cert.redeemedAt ?? new Date()) : null,
-        },
-      });
-      await logGiftEvent(id, 'consultation_used', actor, { from: cert.consultationsUsed, to: used });
+      const r = await setGiftConsultationsUsed(cert, body.used, actor);
+      if (!r.ok) return bad(r.error);
       return NextResponse.json(await payload());
     }
 
