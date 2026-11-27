@@ -25,6 +25,7 @@ import {
   missingTranslations,
   printNotifyEmails,
   ukTextsChanged,
+  translationsGotWorse,
   type TranslatableTexts,
 } from "@/lib/printTranslations";
 
@@ -484,8 +485,8 @@ function missingTranslationsHtml(args: {
 }
 
 /// Лист «товар без перекладу» на `PRINT_NOTIFY_EMAILS` (без env — edu@): лише коли
-/// збереження змінило українські тексти (або товар щойно створено, `before = null`) і
-/// бракує англійського чи польського перекладу. Не кидає — збій листа не ламає збереження.
+/// збереження змінило українські тексти (або товар щойно створено, `before = null`) або
+/// погіршило повноту перекладів (стерли переклад), і бракує англійського чи польського перекладу. Не кидає — збій листа не ламає збереження.
 /// Повертає, чи лист пішов (або гард середовища його свідомо пропустив).
 export async function sendMissingTranslationsEmail(args: {
   title: string;
@@ -493,7 +494,7 @@ export async function sendMissingTranslationsEmail(args: {
   after: TranslatableTexts;
 }): Promise<boolean> {
   try {
-    if (!ukTextsChanged(args.before, args.after)) return false;
+    if (!ukTextsChanged(args.before, args.after) && !translationsGotWorse(args.before, args.after)) return false;
     const missing = missingTranslations(args.after);
     if (!hasMissingTranslations(missing)) return false;
     const missingLine = describeMissingTranslations(missing);

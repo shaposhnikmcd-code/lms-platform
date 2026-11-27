@@ -6,6 +6,7 @@ import {
   missingTranslations,
   describeMissingTranslations,
   ukTextsChanged,
+  translationsGotWorse,
   printNotifyEmails,
 } from './printTranslations';
 
@@ -48,6 +49,18 @@ test('зміна українських текстів: новий товар �
   assert.equal(ukTextsChanged(before, { ...before, titleUk: 'A ' }), false);
   assert.equal(ukTextsChanged(before, { ...before, descriptionUk: 'Новий' }), true);
   assert.equal(ukTextsChanged(before, { ...before, pausedNote: 'Пояснення' }), true);
+});
+
+test('переклади погіршились: стерли переклад — так; не чіпали/покращили/новий — ні', () => {
+  const full = { titleUk: 'A', titleEn: 'A', titlePl: 'A', descriptionUk: 'Б', descriptionEn: 'B', descriptionPl: 'B' };
+  assert.equal(translationsGotWorse(full, { ...full, descriptionPl: '' }), true);
+  assert.equal(translationsGotWorse(full, { ...full, titleEn: '  ' }), true);
+  assert.equal(translationsGotWorse(full, full), false);
+  const partial = { ...full, titleEn: '', descriptionPl: null };
+  assert.equal(translationsGotWorse(partial, partial), false);
+  assert.equal(translationsGotWorse(partial, { ...partial, titleEn: 'A' }), false);
+  assert.equal(translationsGotWorse(partial, { ...partial, descriptionEn: '' }), true);
+  assert.equal(translationsGotWorse(null, { ...full, titleEn: '' }), false);
 });
 
 test('адресати: env через кому без дублів, без env — edu@', () => {

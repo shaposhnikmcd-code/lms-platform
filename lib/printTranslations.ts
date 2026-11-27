@@ -71,6 +71,16 @@ export function ukTextsChanged(before: TranslatableTexts | null, after: Translat
   return FIELDS.some((f) => f.uk in after && norm(before[f.uk]) !== norm(after[f.uk]));
 }
 
+/// Чи збереження ПОГІРШИЛО повноту перекладів: після нього бракує поля/мови, якої до
+/// збереження не бракувало (переклад стерли). Збереження, що переклади не чіпало чи
+/// покращило, — false. `before = null` (товар щойно створено) — false: там діє `ukTextsChanged`.
+export function translationsGotWorse(before: TranslatableTexts | null, after: TranslatableTexts): boolean {
+  if (!before) return false;
+  const b = missingTranslations(before);
+  const a = missingTranslations(after);
+  return a.en.some((f) => !b.en.includes(f)) || a.pl.some((f) => !b.pl.includes(f));
+}
+
 /// Кому слати службові листи «Поліграфії»: env `PRINT_NOTIFY_EMAILS` (через кому), без нього —
 /// скринька підтримки. Той самий підхід, що й `GIFT_NOTIFY_EMAILS` у сертифікатах.
 export const PRINT_NOTIFY_FALLBACK_EMAIL = "edu@uimp.com.ua";

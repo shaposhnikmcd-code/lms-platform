@@ -28,6 +28,8 @@ const CONNECTOR_KEY = 'connector';
 const CONNECTOR_IMAGE = '/Connector game.jpg';
 /// Фото докладного блоку: висота не більша за min(500px, 58vh) при пропорції 4:5.
 const PHOTO_W = 'min(100%, calc(min(500px, 58vh) * 0.8))';
+/// Фото гри в темній панелі: висота не більша за min(360px, 45vh) — блок гри має влізти в екран.
+const GAME_PHOTO_W = 'min(100%, calc(min(360px, 45vh) * 0.8))';
 const GREEN = '#1C3A2E';
 const DEEP = '#142B22';
 const GOLD = '#D4A843';
@@ -107,8 +109,6 @@ interface Content {
   quote: string;
   quoteAuthor?: string;
   price: string;
-  deliveryNote: string;
-  btnOrder: string;
   comingSoon: string;
   heroEyebrow: string;
   heroTitle: string;
@@ -185,10 +185,10 @@ const PerkIcon = [
 function DetailPanel({ open, anchor, children }: { open: boolean; anchor: string; children: React.ReactNode }) {
   return (
     <div id={`detail-${anchor}`} aria-hidden={!open} inert={!open}
-      className="grid scroll-mt-24 transition-[grid-template-rows] duration-300 ease-out motion-reduce:transition-none"
+      className="grid scroll-mt-20 transition-[grid-template-rows] duration-300 ease-out motion-reduce:transition-none"
       style={{ gridTemplateRows: open ? '1fr' : '0fr' }}>
       <div className="min-h-0 overflow-hidden">
-        <div className="pt-8">{children}</div>
+        <div className="pt-4">{children}</div>
       </div>
     </div>
   );
@@ -242,21 +242,38 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
   const expand = useCallback((key: string, updateHash: boolean) => {
     const it = shelfRef.current.find((x) => x.key === key);
     if (!it) return;
-    const wasOpen = openKeyRef.current !== null;
     setOpenKey(key);
     if (updateHash) {
       try { window.history.replaceState(null, '', `#${it.anchor}`); } catch { /* ignore */ }
     }
     if (scrollTimer.current) clearTimeout(scrollTimer.current);
     const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Чекаємо кінця анімації (300 мс): і згортання попереднього блоку, і росту нового — інакше
+    // цільова позиція рахується на неповній висоті сторінки й прокрутка зупиняється зарано.
     scrollTimer.current = setTimeout(() => {
-      document.getElementById(`detail-${it.anchor}`)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-    }, wasOpen && !reduce ? 340 : 40);
+      const el = document.getElementById(`detail-${it.anchor}`);
+      if (!el) return;
+      const header = document.querySelector('header');
+      const headerH = header ? header.getBoundingClientRect().height : 64;
+      // Верх панелі має pt-4 (16px) — дивимось на верх її вмісту, щоб «Згорнути» стояло одразу під шапкою.
+      const top = el.getBoundingClientRect().top + window.scrollY - (headerH + 8) + 16;
+      window.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' });
+    }, reduce ? 40 : 340);
   }, []);
+  /// Згортає блок. Фокус повертаємо на кнопку картки БЕЗ браузерної прокрутки (вона й смикала
+  /// сторінку), а потім самі, плавно, підводимо картку у видиму область — лише коли її не видно.
   const collapse = useCallback((refocusKey?: string) => {
     setOpenKey(null);
     try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch { /* ignore */ }
-    if (refocusKey) toggleRefs.current[refocusKey]?.focus();
+    if (!refocusKey) return;
+    const btn = toggleRefs.current[refocusKey];
+    if (!btn) return;
+    btn.focus({ preventScroll: true });
+    const r = btn.getBoundingClientRect();
+    if (r.top < 88 || r.bottom > window.innerHeight - 16) {
+      const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      btn.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    }
   }, []);
   const toggle = (key: string) => (openKeyRef.current === key ? collapse(key) : expand(key, true));
 
@@ -275,6 +292,19 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
       if (scrollTimer.current) clearTimeout(scrollTimer.current);
     };
   }, [expand]);
+
+  /// Esc згортає розгорнутий блок — крім випадків, коли відкрите фото чи форма замовлення (в них свій Esc).
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = lightbox !== null || formOpen;
+  useEffect(() => {
+    if (openKey === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || overlayOpenRef.current) return;
+      collapse(openKey);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [openKey, collapse]);
 
   /// Усе, що зараз можна замовити. Одна форма — одна посилка.
   const catalog: OrderCatalogItem[] = shelf.filter((it) => !it.unavailable).map((it) => ({ key: it.key, title: it.title, price: it.price, stock: it.stock }));
@@ -512,45 +542,45 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
           );
         })}
         <DetailPanel open={openKey === CONNECTOR_KEY} anchor="connector">
-          <div className="mb-3 flex justify-end">
+          <div className="mb-2 flex justify-end">
             <button type="button" onClick={() => collapse(CONNECTOR_KEY)} aria-label={c.less}
               className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[#D8CFBF] bg-white px-4 text-[13px] font-semibold text-[#1C3A2E] hover:border-[#B8891F]">
               {c.less}<span aria-hidden="true" className="text-lg leading-none">{'×'}</span>
             </button>
           </div>
-        <div className="flex flex-wrap items-center gap-x-12 gap-y-8 rounded-[26px] p-6 sm:p-9 lg:p-10" style={{ background: DEEP, color: '#FAF6F0' }}>
+        <div className="flex flex-wrap items-center gap-x-10 gap-y-6 rounded-[26px] p-5 sm:p-6" style={{ background: DEEP, color: '#FAF6F0' }}>
           <div className="flex-[1_1_440px] min-w-0">
-            <h2 className="text-[clamp(32px,3.6vw,50px)] leading-none" style={{ fontFamily: SERIF }}>{c.gameTitle}</h2>
-            <p className="mt-2.5 text-base" style={{ color: '#D5DDD8' }}>{c.gameSubtitle}</p>
-            <ul className="mt-5 flex flex-wrap gap-x-9 gap-y-3">
+            <h2 className="text-[clamp(30px,3vw,42px)] leading-none" style={{ fontFamily: SERIF }}>{c.gameTitle}</h2>
+            <p className="mt-2 text-base" style={{ color: '#D5DDD8' }}>{c.gameSubtitle}</p>
+            <ul className="mt-4 flex flex-wrap gap-x-9 gap-y-2">
               {c.cards.map((card) => (
                 <li key={card.label}>
-                  <span className="block text-[40px] leading-none" style={{ fontFamily: SERIF, color: GOLD_SOFT }}>{card.count}</span>
+                  <span className="block text-[34px] leading-none" style={{ fontFamily: SERIF, color: GOLD_SOFT }}>{card.count}</span>
                   <span className="mt-1 block max-w-[140px] text-[13px]" style={{ color: '#B9C6BF' }}>{card.label}</span>
                 </li>
               ))}
             </ul>
-            <p className="mt-5 max-w-[560px] text-[15px] leading-[1.55]" style={{ color: '#D5DDD8' }}>{c.desc1}</p>
-            <div className="mt-6 max-w-[520px]">
-              {BuyBlock({ item: connector, size: 40, dark: true })}
+            <p className="mt-4 max-w-[600px] text-[14.5px] leading-[1.5]" style={{ color: '#D5DDD8' }}>{c.desc1}</p>
+            <div className="mt-4 max-w-[520px]">
+              {BuyBlock({ item: connector, size: 36, dark: true })}
             </div>
           </div>
-          <div className="flex-[1_1_360px] min-w-0">
+          <div className="min-w-0 max-w-full" style={{ flex: '0 0 auto', width: GAME_PHOTO_W }}>
             <button type="button" onClick={() => openPhoto(connector.images, 0, c.gameTitle)}
-              className="group relative mx-auto block cursor-pointer overflow-hidden rounded-[18px]" style={{ aspectRatio: '4 / 5', width: PHOTO_W }} aria-label={`${c.gameTitle} — ${c.photoOpen}`}>
+              className="group relative mx-auto block cursor-pointer overflow-hidden rounded-[18px]" style={{ aspectRatio: '4 / 5', width: '100%' }} aria-label={`${c.gameTitle} — ${c.photoOpen}`}>
               <Image src={CONNECTOR_IMAGE} alt="" fill sizes="(max-width: 768px) 100vw, 480px" style={{ objectFit: 'cover' }} quality={85} />
               {stockBadge(connector)}
               {zoomBadge}
             </button>
           </div>
         </div>
-        <div className="mt-7 grid gap-7 lg:grid-cols-3">
+        <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr_1.6fr]">
           {[c.desc2, c.desc3].map((text, i) => (
-            <p key={i} className="rounded-[20px] border border-[#E9E2D6] bg-white p-7 text-[15.5px] leading-[1.75] text-[#47594F]">{text}</p>
+            <p key={i} className="rounded-[20px] border border-[#E9E2D6] bg-white p-5 text-[14.5px] leading-[1.55] text-[#47594F]">{text}</p>
           ))}
-          <blockquote className="rounded-[20px] p-7" style={{ background: GREEN, color: '#E8EDE9' }}>
-            <p className="text-[21px] italic leading-[1.45]" style={{ fontFamily: SERIF }}>{'«'}{c.quote}{'»'}</p>
-            <footer className="mt-4 text-[12px] uppercase tracking-[0.16em]" style={{ color: '#B9C6BF' }}>{c.quoteAuthor}</footer>
+          <blockquote className="rounded-[20px] p-5" style={{ background: GREEN, color: '#E8EDE9' }}>
+            <p className="text-[19px] italic leading-[1.4]" style={{ fontFamily: SERIF }}>{'«'}{c.quote}{'»'}</p>
+            <footer className="mt-3 text-[12px] uppercase tracking-[0.16em]" style={{ color: '#B9C6BF' }}>{c.quoteAuthor}</footer>
           </blockquote>
         </div>
         </DetailPanel>

@@ -6,13 +6,6 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   HiOutlineArrowPath,
-  HiOutlineCubeTransparent,
-  HiOutlineClipboardDocumentList,
-  HiOutlineTruck,
-  HiOutlineBanknotes,
-  HiOutlineSparkles,
-  HiOutlineCheckCircle,
-  HiOutlineXCircle,
   HiOutlineChevronLeft,
   HiOutlineChevronRight,
   HiOutlineChevronDown,
@@ -315,7 +308,7 @@ export default function ManagerDashboardClient() {
       const res = await fetch('/api/connector', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, managerNote: value }),
+        body: JSON.stringify({ id, managerNote: value === '' ? null : value }),
       });
       if (res.ok) {
         setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, managerNote: value || null } : o)));
@@ -346,6 +339,31 @@ export default function ManagerDashboardClient() {
       return true;
     });
   }, [orders, filterStatus, dateFrom, dateTo, search]);
+
+  /// Лічильники кнопок статусу — по тих самих даних, але без фільтра за статусом.
+  const statusCounts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const counts: Record<string, number> = { ALL: 0 };
+    for (const o of orders) {
+      if (dateFrom) {
+        const from = new Date(dateFrom);
+        from.setHours(0, 0, 0, 0);
+        if (new Date(o.createdAt) < from) continue;
+      }
+      if (dateTo) {
+        const to = new Date(dateTo);
+        to.setHours(23, 59, 59, 999);
+        if (new Date(o.createdAt) > to) continue;
+      }
+      if (q) {
+        const hay = `${o.fullName} ${o.phone} ${o.email} ${o.city} ${o.trackingNumber ?? ''} ${o.orderReference}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      counts.ALL += 1;
+      counts[o.orderStatus] = (counts[o.orderStatus] ?? 0) + 1;
+    }
+    return counts;
+  }, [orders, dateFrom, dateTo, search]);
 
   const sortedOrders = useMemo(() => {
     const arr = [...filteredOrders];
@@ -397,9 +415,10 @@ export default function ManagerDashboardClient() {
     <AdminShell
       theme={theme}
       setTheme={setTheme}
-      eyebrow="Manager · Поліграфія"
+      eyebrow=""
+      compact
       title="Поліграфія"
-      subtitle="Замовлення гри й товарів — статуси, ТТН, нотатки, швидке редагування"
+      subtitle="Замовлення гри й товарів: статуси, ТТН, нотатки"
       maxWidth="max-w-[1400px]"
       rightSlot={
         <button
@@ -419,50 +438,26 @@ export default function ManagerDashboardClient() {
     >
       {/* KPI strip */}
       <div
-        className={`mb-5 rounded-2xl grid grid-cols-2 lg:grid-cols-7 overflow-hidden backdrop-blur-sm border divide-y lg:divide-y-0 lg:divide-x ${
+        className={`mb-3 rounded-xl grid grid-cols-2 lg:grid-cols-7 overflow-hidden backdrop-blur-sm border divide-y lg:divide-y-0 lg:divide-x ${
           dark
             ? 'bg-white/[0.03] border-white/[0.06] divide-white/[0.06]'
             : 'bg-white/55 border-stone-300/50 divide-stone-300/40 shadow-[0_1px_2px_rgba(68,64,60,0.04)]'
         }`}
       >
-        <Kpi theme={theme} icon={HiOutlineCubeTransparent} label="Всього" value={stats.total.toLocaleString()} />
-        <Kpi
-          theme={theme}
-          icon={HiOutlineSparkles}
-          label="Нових"
-          value={stats.new.toLocaleString()}
-          tone={stats.new > 0 ? 'warning' : 'neutral'}
-        />
-        <Kpi
-          theme={theme}
-          icon={HiOutlineClipboardDocumentList}
-          label="В обробці"
-          value={stats.processing.toLocaleString()}
-          tone={stats.processing > 0 ? 'warning' : 'neutral'}
-        />
-        <Kpi theme={theme} icon={HiOutlineTruck} label="Відправлено" value={stats.shipped.toLocaleString()} />
-        <Kpi
-          theme={theme}
-          icon={HiOutlineCheckCircle}
-          label="Доставлено"
-          value={stats.delivered.toLocaleString()}
-          tone={stats.delivered > 0 ? 'success' : 'neutral'}
-        />
-        <Kpi
-          theme={theme}
-          icon={HiOutlineXCircle}
-          label="Скасовано"
-          value={stats.cancelled.toLocaleString()}
-          tone={stats.cancelled > 0 ? 'danger' : 'neutral'}
-        />
-        <Kpi theme={theme} icon={HiOutlineBanknotes} label="Дохід" value={`${stats.revenue.toLocaleString()} ₴`} tone="success" glow />
+        <Kpi theme={theme} label="Всього" value={stats.total.toLocaleString('uk-UA')} />
+        <Kpi theme={theme} label="Нових оплачених" value={stats.new.toLocaleString('uk-UA')} tone={stats.new > 0 ? 'warning' : 'neutral'} />
+        <Kpi theme={theme} label="В обробці" value={stats.processing.toLocaleString('uk-UA')} tone={stats.processing > 0 ? 'warning' : 'neutral'} />
+        <Kpi theme={theme} label="Відправлено" value={stats.shipped.toLocaleString('uk-UA')} />
+        <Kpi theme={theme} label="Доставлено" value={stats.delivered.toLocaleString('uk-UA')} tone={stats.delivered > 0 ? 'success' : 'neutral'} />
+        <Kpi theme={theme} label="Скасовано" value={stats.cancelled.toLocaleString('uk-UA')} tone={stats.cancelled > 0 ? 'danger' : 'neutral'} />
+        <Kpi theme={theme} label="Дохід" value={`${stats.revenue.toLocaleString('uk-UA')} ₴`} tone="success" />
       </div>
 
       {/* Filters */}
-      <AdminPanel theme={theme} padding="p-4" className="mb-5">
-        <div className="flex items-center gap-3 flex-wrap">
+      <AdminPanel theme={theme} padding="px-3 py-2.5" className="mb-3">
+        <div className="flex items-center gap-x-3 gap-y-2 flex-wrap">
           {/* Search */}
-          <div className="relative flex-1 min-w-[260px] max-w-sm">
+          <div className="relative flex-1 min-w-[200px] max-w-[300px]">
             <HiOutlineMagnifyingGlass
               className={`absolute left-3 top-1/2 -translate-y-1/2 text-base ${dark ? 'text-slate-500' : 'text-stone-500'}`}
             />
@@ -484,34 +479,20 @@ export default function ManagerDashboardClient() {
             theme={theme}
             label="Статус"
             options={[
-              { value: 'ALL', label: 'Всі' },
-              ...Object.entries(STATUS_LABELS).map(([v, l]) => ({ value: v, label: l })),
+              { value: 'ALL', label: 'Всі', count: statusCounts.ALL },
+              ...Object.entries(STATUS_LABELS).map(([v, l]) => ({ value: v, label: l, count: statusCounts[v] ?? 0 })),
             ]}
             value={filterStatus}
             onChange={setFilterStatus}
           />
 
-          {/* Date range */}
+          {/* Date range — завжди ДД.ММ.РРРР, нативний пікер відкривається по кліку */}
           <div className={`inline-flex items-center gap-1 rounded-lg px-1 border ${
             dark ? 'bg-black/30 border-white/[0.06]' : 'bg-stone-100/80 border-stone-300/50'
           }`}>
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className={`px-2 py-1 text-[12px] bg-transparent focus:outline-none tabular-nums ${
-                dark ? 'text-slate-200 [color-scheme:dark]' : 'text-stone-800'
-              }`}
-            />
+            <DateField theme={theme} value={dateFrom} onChange={setDateFrom} placeholder="від" />
             <span className={dark ? 'text-slate-600' : 'text-stone-400'}>—</span>
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className={`px-2 py-1 text-[12px] bg-transparent focus:outline-none tabular-nums ${
-                dark ? 'text-slate-200 [color-scheme:dark]' : 'text-stone-800'
-              }`}
-            />
+            <DateField theme={theme} value={dateTo} onChange={setDateTo} placeholder="до" />
           </div>
 
           {/* Quick dates */}
@@ -556,92 +537,52 @@ export default function ManagerDashboardClient() {
             <p className="text-[13px]">Немає замовлень за цими критеріями</p>
           </div>
         ) : (
-          <div data-orders-table>
-            <table className="w-full table-fixed text-[13px] border-separate border-spacing-0">
+          <div data-orders-table className="overflow-x-auto">
+            <table className="w-full min-w-[1180px] table-fixed text-[13px] border-separate border-spacing-x-0 border-spacing-y-1 px-2">
               <colgroup>
-                <col style={{ width: '55px' }} />
-                <col style={{ width: '200px' }} />
+                <col style={{ width: '56px' }} />
                 <col style={{ width: '195px' }} />
+                <col style={{ width: '154px' }} />
                 <col style={{ width: '34px' }} />
-                <col style={{ width: '72px' }} />
-                <col style={{ width: '82px' }} />
-                <col style={{ width: '110px' }} />
-                <col style={{ width: '175px' }} />
-                <col style={{ width: '190px' }} />
-                <col style={{ width: '74px' }} />
-                <col style={{ width: '170px' }} />
+                <col style={{ width: '84px' }} />
+                <col style={{ width: '84px' }} />
+                <col style={{ width: '108px' }} />
+                <col style={{ width: '160px' }} />
+                <col style={{ width: '140px' }} />
+                <col style={{ width: '88px' }} />
+                <col />
               </colgroup>
               <thead>
                 <tr
-                  className={`[&_th]:px-4 [&_th]:py-3.5 [&_th]:text-[12px] [&_th]:text-center [&_th]:uppercase [&_th]:tracking-[0.16em] [&_th]:font-semibold [&_th]:whitespace-nowrap ${
+                  className={`[&_th]:px-3 [&_th]:py-2 [&_th]:text-[10px] [&_th]:uppercase [&_th]:tracking-[0.14em] [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:border-b ${
                     dark
-                      ? 'bg-black/20 [&_th]:text-slate-400 [&_th]:border-b [&_th]:border-white/[0.06]'
-                      : 'bg-stone-50/60 [&_th]:text-stone-600 [&_th]:border-b [&_th]:border-stone-300/40'
+                      ? '[&_th]:text-slate-500 [&_th]:border-white/[0.06]'
+                      : '[&_th]:text-stone-500 [&_th]:border-stone-300/40'
                   }`}
                 >
-                  <th>
-                    <button
-                      onClick={() => toggleSort('date')}
-                      className={`inline-flex items-center gap-1 transition-colors ${
-                        dark ? 'hover:text-amber-300' : 'hover:text-amber-700'
-                      }`}
-                    >
-                      Час<SortArrow k="date" />
-                    </button>
+                  <th className="text-center">
+                    <SortBtn theme={theme} onClick={() => toggleSort('date')}>Час<SortArrow k="date" /></SortBtn>
                   </th>
-                  <th>
-                    <button
-                      onClick={() => toggleSort('name')}
-                      className={`inline-flex items-center gap-1 transition-colors ${
-                        dark ? 'hover:text-amber-300' : 'hover:text-amber-700'
-                      }`}
-                    >
-                      Клієнт<SortArrow k="name" />
-                    </button>
+                  <th className="text-left">
+                    <SortBtn theme={theme} onClick={() => toggleSort('name')}>Клієнт<SortArrow k="name" /></SortBtn>
                   </th>
-                  <th>
-                    <button
-                      onClick={() => toggleSort('delivery')}
-                      className={`inline-flex items-center gap-1 transition-colors ${
-                        dark ? 'hover:text-amber-300' : 'hover:text-amber-700'
-                      }`}
-                    >
-                      Тип доставки<SortArrow k="delivery" />
-                    </button>
+                  <th className="text-center">
+                    <SortBtn theme={theme} onClick={() => toggleSort('delivery')}>Тип доставки<SortArrow k="delivery" /></SortBtn>
                   </th>
-                  <th title="Передзвонити клієнту">
-                    <HiOutlinePhone className={`inline-block text-base ${dark ? 'text-slate-400' : 'text-stone-500'}`} />
+                  <th className="text-center" title="Передзвонити клієнту">
+                    <HiOutlinePhone className="inline-block text-sm" />
                   </th>
-                  <th>
-                    <button
-                      onClick={() => toggleSort('amount')}
-                      className={`inline-flex items-center gap-1 transition-colors ${
-                        dark ? 'hover:text-amber-300' : 'hover:text-amber-700'
-                      }`}
-                    >
-                      Гра<SortArrow k="amount" />
-                    </button>
+                  <th className="text-right" title="Сума замовлення, оплачена онлайн (гра і товари)">
+                    <SortBtn theme={theme} onClick={() => toggleSort('amount')}>Сума<SortArrow k="amount" /></SortBtn>
                   </th>
-                  <th title="Орієнтовна вартість доставки з калькулятора НП — онлайн не оплачується, клієнт платить при отриманні">Доставка</th>
-                  <th>Оплата</th>
-                  <th>
-                    <button
-                      onClick={() => toggleSort('status')}
-                      className={`inline-flex items-center gap-1 transition-colors ${
-                        dark ? 'hover:text-amber-300' : 'hover:text-amber-700'
-                      }`}
-                    >
-                      Статус<SortArrow k="status" />
-                    </button>
+                  <th className="text-right" title="Орієнтовна вартість доставки з калькулятора НП — онлайн не оплачується, клієнт платить при отриманні">Доставка</th>
+                  <th className="text-left">Оплата</th>
+                  <th className="text-left">
+                    <SortBtn theme={theme} onClick={() => toggleSort('status')}>Статус<SortArrow k="status" /></SortBtn>
                   </th>
-                  <th>ТТН</th>
-                  <th className="!leading-tight !whitespace-normal" title="Фактична вартість доставки">
-                    <div className="flex flex-col items-center">
-                      <span>Факт.</span>
-                      <span>доставка</span>
-                    </div>
-                  </th>
-                  <th>Нотатки</th>
+                  <th className="text-center">ТТН</th>
+                  <th className="text-center" title="Фактична вартість доставки">Факт. дост.</th>
+                  <th className="text-left">Нотатки</th>
                 </tr>
               </thead>
               <tbody>
@@ -668,7 +609,7 @@ export default function ManagerDashboardClient() {
                   return groups.map((g) => (
                     <Fragment key={`g-${g.dateKey}`}>
                       <tr>
-                        <td colSpan={11} className="px-4 pt-5 pb-2">
+                        <td colSpan={11} className="px-3 pt-3 pb-1">
                           <div className="flex items-center gap-3">
                             <div className="flex items-baseline gap-2">
                               <span
@@ -795,22 +736,18 @@ function OrderRow({
   saveNote: (id: string, v: string) => void;
 }) {
   const dark = theme === 'dark';
-  const cellBase = `px-4 py-2 align-middle text-[13px] border-b ${
-    dark ? 'border-white/[0.04] text-slate-300' : 'border-stone-200/60 text-stone-700'
-  }`;
 
-  // "Клікабельна зона" — перших 7 колонок (Час ... Оплата). Візуально виділяємо їх
-  // як один суцільний pill: тонкий бордер з 4 сторін + легкий фон. На hover — підсвічується.
-  // Фарбування на рівні td (не <tr>) — щоб rounded-corners чітко клацали форму
-  // pill-а і bg не витікав за контур у сусідні неклікабельні колонки.
-  const clickableBorder = dark ? 'border-white/[0.14]' : 'border-stone-400/40';
-  const clickableBgIdle = dark ? 'bg-white/[0.02]' : 'bg-stone-50/60';
-  const clickableBgHover = dark ? 'bg-white/[0.05]' : 'bg-amber-50/60';
-  const clickableCellBase = `px-4 py-2 align-middle text-[13px] border-y ${clickableBorder} transition-colors ${
+  // Рядок — одна суцільна картка на всю ширину: кожна клітинка має верхню/нижню рамку,
+  // перша — ліву із заокругленням, остання — праву. На hover підсвічується весь рядок.
+  const rowBorder = dark ? 'border-white/[0.14]' : 'border-stone-400/40';
+  const rowBgIdle = dark ? 'bg-white/[0.02]' : 'bg-stone-50/60';
+  const rowBgHover = dark ? 'bg-white/[0.05]' : 'bg-amber-50/60';
+  const cellBase = `px-3 py-1.5 align-middle text-[13px] border-y ${rowBorder} transition-colors ${
     dark ? 'text-slate-300' : 'text-stone-700'
-  } ${hovered ? clickableBgHover : clickableBgIdle}`;
-  const clickableFirst = `${clickableCellBase} border-l ${clickableBorder} rounded-l-lg`;
-  const clickableLast = `${clickableCellBase} border-r ${clickableBorder} rounded-r-lg`;
+  } ${hovered ? rowBgHover : rowBgIdle}`;
+  const clickableCellBase = cellBase;
+  const clickableFirst = `${cellBase} border-l ${rowBorder} rounded-l-lg`;
+  const clickableLast = `${cellBase} border-r ${rowBorder} rounded-r-lg`;
 
   const inputCls = `w-full px-2 py-1 text-center text-[13px] tabular-nums rounded-md border outline-none transition-all leading-none ${
     dark
@@ -842,18 +779,20 @@ function OrderRow({
             <div className={`font-medium truncate ${dark ? 'text-slate-100' : 'text-stone-900'}`} title={order.fullName}>
               {order.fullName}
             </div>
-            {orderItemsBadge(order.items) && (
-              <div
-                data-order-items-badge
-                title={orderItemsBadge(order.items) ?? undefined}
-                className={`my-0.5 inline-block max-w-full truncate px-1.5 py-0.5 rounded text-[11px] font-semibold border ${
-                  dark ? 'bg-amber-400/10 text-amber-200 border-amber-400/30' : 'bg-amber-50 text-amber-900 border-amber-300/70'
-                }`}
-              >
-                🛍 {orderItemsBadge(order.items)}
-              </div>
-            )}
-            <div className={`text-[11px] tabular-nums whitespace-nowrap ${dark ? 'text-slate-500' : 'text-stone-500'}`}>{order.phone}</div>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className={`text-[11px] tabular-nums whitespace-nowrap ${dark ? 'text-slate-500' : 'text-stone-500'}`}>{order.phone}</span>
+              {orderItemsBadge(order.items) && (
+                <span
+                  data-order-items-badge
+                  title={orderItemsBadge(order.items) ?? undefined}
+                  className={`min-w-0 truncate px-1.5 rounded text-[10px] leading-4 font-semibold border ${
+                    dark ? 'bg-amber-400/10 text-amber-200 border-amber-400/30' : 'bg-amber-50 text-amber-900 border-amber-300/70'
+                  }`}
+                >
+                  🛍 {orderItemsBadge(order.items)}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </td>
@@ -900,18 +839,18 @@ function OrderRow({
         )}
       </td>
 
-      {/* Гра */}
-      <td className={`${clickableCellBase} text-center tabular-nums whitespace-nowrap`}>
-        {getGamePrice(order).toLocaleString()}
+      {/* Сума замовлення (оплачено онлайн: гра і товари) */}
+      <td className={`${clickableCellBase} text-right tabular-nums whitespace-nowrap font-medium ${dark ? 'text-slate-100' : 'text-stone-900'}`}>
+        {order.amount.toLocaleString('uk-UA')} ₴
       </td>
 
-      {/* Доставка */}
-      <td className={`${clickableCellBase} text-center tabular-nums whitespace-nowrap`}>
-        {getShippingCost(order).toLocaleString()}
+      {/* Доставка (орієнтир НП) */}
+      <td className={`${clickableCellBase} text-right tabular-nums whitespace-nowrap`}>
+        {getShippingCost(order) > 0 ? `${getShippingCost(order).toLocaleString('uk-UA')} ₴` : '—'}
       </td>
 
-      {/* Оплата (остання клікабельна комірка — rounded-r + right border) */}
-      <td className={clickableLast}>
+      {/* Оплата */}
+      <td className={`${clickableCellBase} whitespace-nowrap`}>
         <span className="inline-flex items-center gap-1.5">
           <span
             className={`w-1.5 h-1.5 rounded-full ${
@@ -1060,7 +999,7 @@ function OrderRow({
       </td>
 
       {/* Нотатки — 2 рядки ідл, на focus розгортається ВГОРУ як overlay */}
-      <td className={`${cellBase} min-w-0`} onClick={(e) => e.stopPropagation()}>
+      <td className={`${clickableLast} min-w-0`} onClick={(e) => e.stopPropagation()}>
         {(() => {
           const NOTE_IDLE_MAX_PX = 42; // ~2 рядки при 13px / leading-tight + py-1
           const NOTE_EXPANDED_MAX_PX = 320; // cap розгорнутої висоти, далі — scroll
@@ -1136,20 +1075,39 @@ function OrderRow({
 // Small reusable bits (mirrored from admin ConnectorView)
 // ─────────────────────────────────────────────────────────────────────
 
+function SortBtn({
+  theme,
+  onClick,
+  children,
+}: {
+  theme: Theme;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  const dark = theme === 'dark';
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center gap-1 uppercase tracking-[0.14em] transition-colors ${
+        dark ? 'hover:text-amber-300' : 'hover:text-amber-700'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
 function Kpi({
   label,
   value,
-  icon: Icon,
   tone = 'neutral',
   theme,
-  glow = false,
 }: {
   label: string;
   value: string;
-  icon: React.ComponentType<{ className?: string }>;
   tone?: Tone;
   theme: Theme;
-  glow?: boolean;
 }) {
   const dark = theme === 'dark';
   const toneColor: Record<Tone, { dark: string; light: string }> = {
@@ -1158,29 +1116,70 @@ function Kpi({
     warning: { dark: 'text-amber-300', light: 'text-amber-800' },
     danger: { dark: 'text-rose-300', light: 'text-rose-700' },
   };
-  const glowCls = glow
-    ? dark
-      ? 'drop-shadow-[0_0_16px_rgba(251,191,36,0.25)]'
-      : 'drop-shadow-[0_0_14px_rgba(180,83,9,0.2)]'
-    : '';
   return (
-    <div className="px-5 py-5">
-      <div
-        className={`flex items-center gap-2 text-[10px] uppercase tracking-[0.18em] font-medium mb-2 ${
-          dark ? 'text-slate-500' : 'text-stone-500'
+    <div className="px-4 py-2.5 flex items-baseline justify-between gap-3">
+      <span className={`text-[10px] uppercase tracking-[0.14em] font-medium ${dark ? 'text-slate-500' : 'text-stone-500'}`}>
+        {label}
+      </span>
+      <span className={`text-[17px] font-semibold tabular-nums leading-none whitespace-nowrap ${dark ? toneColor[tone].dark : toneColor[tone].light}`}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
+/// Поле дати з відображенням ДД.ММ.РРРР незалежно від мови браузера:
+/// видимий текст — наш, а нативний `input type=date` прихований і відкривається через showPicker().
+function DateField({
+  theme,
+  value,
+  onChange,
+  placeholder,
+}: {
+  theme: Theme;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+}) {
+  const dark = theme === 'dark';
+  const ref = useRef<HTMLInputElement>(null);
+  const text = value ? value.split('-').reverse().join('.') : '';
+  const open = () => {
+    const el = ref.current;
+    if (!el) return;
+    try {
+      if (typeof el.showPicker === 'function') el.showPicker();
+      else el.focus();
+    } catch {
+      el.focus();
+    }
+  };
+  return (
+    <span className="relative inline-flex">
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-hidden
+        onClick={open}
+        className={`px-2 py-1 text-[12px] tabular-nums whitespace-nowrap min-w-[78px] text-center rounded-md ${
+          text
+            ? dark ? 'text-slate-200' : 'text-stone-800'
+            : dark ? 'text-slate-600' : 'text-stone-400'
         }`}
       >
-        <Icon className="text-sm" />
-        {label}
-      </div>
-      <div
-        className={`text-[22px] font-semibold tabular-nums leading-none ${
-          dark ? toneColor[tone].dark : toneColor[tone].light
-        } ${glowCls}`}
-      >
-        {value}
-      </div>
-    </div>
+        {text || placeholder}
+      </button>
+      <input
+        ref={ref}
+        type="date"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onClick={open}
+        aria-label={placeholder === 'до' ? 'Дата до' : 'Дата від'}
+        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+        style={{ colorScheme: dark ? 'dark' : 'light' }}
+      />
+    </span>
   );
 }
 
@@ -1193,7 +1192,7 @@ function FilterGroup({
 }: {
   theme: Theme;
   label: string;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; count?: number }[];
   value: string;
   onChange: (v: string) => void;
 }) {
@@ -1215,7 +1214,7 @@ function FilterGroup({
               key={opt.value}
               type="button"
               onClick={() => onChange(opt.value)}
-              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-all ${
+              className={`px-2 py-1 text-[11px] font-medium rounded-md transition-all whitespace-nowrap ${
                 active
                   ? dark
                     ? 'bg-white/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
@@ -1226,6 +1225,9 @@ function FilterGroup({
               }`}
             >
               {opt.label}
+              {opt.count !== undefined && (
+                <span className={`ml-1 tabular-nums ${active ? 'opacity-70' : 'opacity-60'}`}>{opt.count.toLocaleString('uk-UA')}</span>
+              )}
             </button>
           );
         })}
