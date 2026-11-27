@@ -10,6 +10,9 @@
 ///   2) КОНЕКТОР. ConnectorOrder з paymentStatus=PAID, orderStatus=NEW і `paidNotifiedAt`
 ///      NULL → повторний `notifyManagers('paid')`. Без цього кроку оплачена гра, чия
 ///      нотифікація впала (Resend/Telegram лягли), тихо лежала б у списку невідправленою.
+///   2г) ЛИСТ ПОКУПЦЕВІ «Замовлення прийнято». PAID-замовлення сайту з `buyerEmailSentAt`
+///      NULL, оплачені за останні 7 днів (і не раніше 27.11.2026 — див. PAID_EMAIL_RETRY_SINCE),
+///      без розбіжності суми → `sendOrderPaidEmailOnce` (claim, тож з callback-ом не дублює).
 ///   3) АЛЕРТ. Усе, що лишилось зламаним, і Approved-callback-и без замовлення в базі
 ///      (`skipReason` = `payment_not_found` для курсів/пакетів або `order_not_found`
 ///      для «Конектора») — пушимо менеджерам на email+Telegram.
@@ -27,6 +30,12 @@ import { provisionPayment, AMOUNT_MISMATCH_MARKER } from '@/lib/paymentProvision
 import { notifyManagers, isNotificationDelivered } from '@/lib/connectorNotifications';
 import { alertStuckPayments, type StuckPaymentAlertItem } from '@/lib/paymentAlerts';
 import { releaseExpiredStockReservations } from '@/lib/printStock';
+import {
+  callbackLogSaysPaidEmailHandled,
+  paidEmailRetryDecision,
+  paidEmailRetryWindowStart,
+  sendOrderPaidEmailOnce,
+} from '@/lib/connectorBuyerEmails';
 
 const SCAN_WINDOW_DAYS = 30;
 const MAX_BATCH = 50;
@@ -228,6 +237,65 @@ async function run(req: NextRequest) {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
+  // КРОК 2г — лист покупцеві «Замовлення прийнято», якщо з callback-а він не пішов
+  // ─────────────────────────────────────────────────────────────────────────
+  const buyerEmailResults: Array<{ orderReference: string; result: string }> = [];
+  try {
+    const now = new Date();
+    const candidates = await prisma.connectorOrder.findMany({
+      where: {
+        paymentStatus: 'PAID',
+        source: 'UIMP',
+        buyerEmailSentAt: null,
+        paidAt: { gte: paidEmailRetryWindowStart(now), lte: now },
+      },
+      select: {
+        id: true,
+        orderReference: true,
+        paymentStatus: true,
+        source: true,
+        email: true,
+        paidAt: true,
+        buyerEmailSentAt: true,
+        managerNote: true,
+      },
+      take: MAX_BATCH,
+      orderBy: { paidAt: 'asc' },
+    });
+    const logs = candidates.length
+      ? await prisma.paymentCallbackLog.findMany({
+          where: { orderReference: { in: candidates.map((o) => o.orderReference) }, kind: 'connector' },
+          select: { orderReference: true, skipReason: true, actionsTaken: true },
+        })
+      : [];
+    for (const order of candidates) {
+      const own = logs.filter((l) => l.orderReference === order.orderReference);
+      const decision = paidEmailRetryDecision(order, {
+        now,
+        amountMismatch: own.some((l) => l.skipReason === 'amount_mismatch'),
+        sentPerCallbackLog: own.some((l) => callbackLogSaysPaidEmailHandled(l.actionsTaken)),
+      });
+      if (decision === 'skip') continue;
+      if (decision === 'mark_sent') {
+        // Лист пішов ще старим кодом callback-а (до колонки) — лише позначка, без листа.
+        await prisma.connectorOrder.updateMany({
+          where: { id: order.id, buyerEmailSentAt: null },
+          data: { buyerEmailSentAt: order.paidAt ?? now },
+        });
+        buyerEmailResults.push({ orderReference: order.orderReference, result: 'marked_from_log' });
+        continue;
+      }
+      const result = await sendOrderPaidEmailOnce(order.id);
+      buyerEmailResults.push({ orderReference: order.orderReference, result });
+    }
+    if (buyerEmailResults.length > 0) {
+      console.log('[recon] connector buyer emails:', buyerEmailResults.map((r) => `${r.orderReference}:${r.result}`).join(', '));
+    }
+  } catch (e) {
+    console.error('❌ [recon] connector buyer emails failed:', e);
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
   // КРОК 2б — активовані подарункові сертифікати, де доступ не видано до кінця
   // (SendPulse лежав у момент активації). Ідемпотентно, не валить решту кроків.
   // ─────────────────────────────────────────────────────────────────────────
@@ -317,6 +385,7 @@ async function run(req: NextRequest) {
       stillSilent: connectorStillSilent,
       results: connectorResults,
       stockReleased,
+      buyerEmails: buyerEmailResults,
     },
     alert: {
       items: alertItems.length,

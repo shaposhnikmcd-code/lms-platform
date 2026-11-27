@@ -9,16 +9,16 @@ import {
   PRINT_IMAGES_MAX,
 } from '@/lib/printProducts';
 import { CONNECTOR_PAUSED_LABEL_MAX, CONNECTOR_PAUSED_NOTE_MAX } from '@/lib/connectorSales';
+import type { TranslatableTexts } from '@/lib/printTranslations';
 import {
   PRINT_STOCK_MAX,
-  isStockAvailable,
   parseAdminStock,
-  sendBackInStockEmails,
-  waitingCount,
+  queueBackInStockAfterSave,
+  sendMissingTranslationsEmail,
   waitingCountsByProduct,
 } from '@/lib/printStock';
 
-/// Розсилка «знову в наявності» йде після відповіді (`after`), з паузами між листами.
+/// Розсилка «знову в наявності» і лист «товар без перекладу» йдуть після відповіді (`after`).
 export const maxDuration = 60;
 
 /// Каталог «Поліграфія» в адмінці (вкладка «Товари» на /dashboard/admin/connector). Лише ADMIN.
@@ -29,8 +29,11 @@ export const maxDuration = 60;
 /// замовлень не втрачала посилання на нього.
 /// `stock` — «В наявності, шт.»: ціле 0…100000 або null/'' (не вести). У списку кожен товар
 /// має ще `waiting` — скільки людей чекає листа «знову в наявності».
-/// Після збереження, якщо товар можна купити, а на нього хтось чекає, — усім чекаючим
-/// іде лист (у відповіді `backInStockQueued` = скільки).
+/// Після збереження, якщо товар перейшов у «можна купити» (піднято залишок з 0 або знято
+/// паузу при залишку null/>0), а на нього хтось чекає, — усім чекаючим іде лист (у відповіді
+/// `backInStockQueued` = скільки; правило — `backInStockTrigger`).
+/// Створення товару або зміна українських назви/опису/текстів паузи, коли бракує EN/PL
+/// перекладу, — лист «товар без перекладу» на `PRINT_NOTIFY_EMAILS` (`missingTranslations`).
 
 type Clean = string | null | 'invalid';
 
@@ -155,14 +158,9 @@ async function listProducts() {
   return rows.map((r) => ({ ...r, waiting: waiting[r.id] ?? 0 }));
 }
 
-/// Товар знову можна купити, а на нього чекають — розсилка після відповіді адміну.
-/// Повернення резерву сюди не веде: розсилку запускає лише збереження в адмінці.
-async function queueBackInStock(id: string): Promise<number> {
-  const p = await prisma.printProduct.findUnique({ where: { id }, select: { stock: true, paused: true, active: true } });
-  if (!p || !isStockAvailable(p)) return 0;
-  const n = await waitingCount(id);
-  if (n > 0) after(() => sendBackInStockEmails(id).then(() => undefined));
-  return n;
+/// Лист «товар без перекладу» після відповіді адміну. Збій листа збереження не ламає.
+function queueTranslationsEmail(before: TranslatableTexts | null, saved: TranslatableTexts & { titleUk: string }) {
+  after(() => sendMissingTranslationsEmail({ title: saved.titleUk, before, after: saved }).then(() => undefined));
 }
 
 export async function GET(req: NextRequest) {
@@ -183,7 +181,7 @@ export async function POST(req: NextRequest) {
     slug = `${base}-${i}`;
   }
   const last = await prisma.printProduct.aggregate({ _max: { sortOrder: true } });
-  await prisma.printProduct.create({
+  const created = await prisma.printProduct.create({
     data: {
       ...(parsed.data as { titleUk: string; price: number }),
       slug,
@@ -192,6 +190,7 @@ export async function POST(req: NextRequest) {
     },
   });
   revalidateLocalized('/games');
+  queueTranslationsEmail(null, created);
   return NextResponse.json({ products: await listProducts() });
 }
 
@@ -203,12 +202,14 @@ export async function PATCH(req: NextRequest) {
   const parsed = parseFields(body, true);
   if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
 
-  const exists = await prisma.printProduct.findUnique({ where: { id }, select: { id: true } });
-  if (!exists) return NextResponse.json({ error: 'Товар не знайдено' }, { status: 404 });
+  // Стан ДО збереження: для переходу «купити не можна → можна» і для зміни українських текстів.
+  const before = await prisma.printProduct.findUnique({ where: { id } });
+  if (!before) return NextResponse.json({ error: 'Товар не знайдено' }, { status: 404 });
 
   const actor = (await getAdminActor(req))?.email ?? null;
-  await prisma.printProduct.update({ where: { id }, data: { ...parsed.data, updatedBy: actor } });
+  const saved = await prisma.printProduct.update({ where: { id }, data: { ...parsed.data, updatedBy: actor } });
   revalidateLocalized('/games');
-  const backInStockQueued = await queueBackInStock(id);
+  queueTranslationsEmail(before, saved);
+  const backInStockQueued = await queueBackInStockAfterSave(id, before);
   return NextResponse.json({ products: await listProducts(), backInStockQueued });
 }

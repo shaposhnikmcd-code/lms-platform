@@ -29,6 +29,7 @@ export const gamesContent = {
   addToOrder: "У замовлення",
   inOrder: "У замовленні: {n}",
   more: "Докладніше",
+  less: "Згорнути",
   qtyLess: "Менше",
   qtyMore: "Більше",
   photoOpen: "Збільшити фото",

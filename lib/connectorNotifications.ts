@@ -3,6 +3,7 @@
 /// Дві події:
 ///   "new"   — нова заявка створена (PENDING). Тригериться у POST /api/connector.
 ///   "paid"  — замовлення успішно оплачено (PAID). Тригериться у WFP callback (Approved).
+/// Окремо (лише Telegram) — `notifyManagersLowStock`: залишок товару чи гри перетнув поріг.
 ///
 /// Логіка:
 ///   1. Беремо всіх `KonektorManager` з `enabled = true`, які підписані на цю подію (notifyOnNew/notifyOnPaid).
@@ -14,6 +15,7 @@ import prisma from '@/lib/prisma';
 import { sendEmail, esc } from '@/lib/mailer';
 import { sendConnectorMessage, escapeHtml, isConnectorBotConfigured } from '@/lib/telegramConnector';
 import { describeOrderItems, orderHasConnector } from '@/lib/printOrderItems';
+import { lowStockMessageLine, type StockCrossing } from '@/lib/printStockRules';
 
 export type ConnectorNotificationEvent = 'new' | 'paid';
 
@@ -286,5 +288,60 @@ export async function notifyManagers(
     }),
   );
 
+  return result;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Залишок «Поліграфії»: «закінчується» / «закінчився»
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Сигнал менеджерам у Telegram, коли списання (оформлення замовлення на сайті, зовнішній
+/// продаж гри, повторне списання після запізнілої оплати) перетнуло поріг залишку:
+/// > STOCK_FEW_MAX → ≤ STOCK_FEW_MAX («⚠️ Закінчується») або > 0 → 0 («⛔ Закінчився»).
+/// Перетин визначає `stockThresholdCrossing` з результату атомарного UPDATE … RETURNING,
+/// тож кожен перетин — рівно одне повідомлення без нового поля в базі. Повернення резерву
+/// і ручна зміна залишку адміном сюди не ведуть.
+/// Адресати — увімкнені менеджери з Telegram, підписані хоч на одну подію замовлень.
+/// Канал — той самий бот, що й сповіщення про замовлення (на preview заглушений у
+/// `lib/telegramConnector.ts`). НІКОЛИ не кидає.
+export async function notifyManagersLowStock(
+  crossings: StockCrossing[],
+): Promise<{ managersTried: number; telegramSent: number; telegramFailed: number }> {
+  const result = { managersTried: 0, telegramSent: 0, telegramFailed: 0 };
+  if (crossings.length === 0) return result;
+  try {
+    if (!isConnectorBotConfigured()) {
+      console.warn('[connectorNotify] low stock: бот не налаштований —', crossings.map((c) => `${c.title}:${c.kind}`).join(', '));
+      return result;
+    }
+    const managers = await prisma.konektorManager.findMany({
+      where: {
+        enabled: true,
+        telegramEnabled: true,
+        telegramChatId: { not: null },
+        OR: [{ notifyOnNew: true }, { notifyOnPaid: true }],
+      },
+      select: { telegramChatId: true },
+    });
+    result.managersTried = managers.length;
+    const text = [
+      ...crossings.map((c) => lowStockMessageLine(c, escapeHtml)),
+      '',
+      `<a href="${escapeHtml(buildAdminLink())}">Відкрити в адмінці →</a>`,
+    ].join('\n');
+    await Promise.allSettled(
+      managers.map(async (m) => {
+        try {
+          await sendConnectorMessage({ chatId: m.telegramChatId!, text });
+          result.telegramSent += 1;
+        } catch (e) {
+          result.telegramFailed += 1;
+          console.error(`❌ [connectorNotify] low stock telegram→${m.telegramChatId} failed:`, e);
+        }
+      }),
+    );
+  } catch (e) {
+    console.error('❌ [connectorNotify] low stock failed:', e);
+  }
   return result;
 }

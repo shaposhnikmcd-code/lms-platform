@@ -541,6 +541,10 @@ model ConnectorOrder {
   /// Коли списаний залишок повернуто (відмова WFP або неоплата за 30 хв). Ставиться
   /// атомарно рівно один раз — це і є «claim» повернення (`lib/printStock.ts`).
   stockReleasedAt    DateTime?
+  /// Коли покупцеві пішов лист «Замовлення прийнято». Ставиться атомарним claim-ом ДО
+  /// відправки (callback або нічний `reconcile-payments`), при збої відправки — знімається.
+  /// NULL у PAID-замовленні сайту — лист ще не пішов, cron добере (`lib/connectorBuyerEmails.ts`).
+  buyerEmailSentAt   DateTime?
 
   @@index([paymentStatus])
   @@index([orderStatus])

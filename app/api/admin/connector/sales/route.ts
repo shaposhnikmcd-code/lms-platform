@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { isAdmin, getAdminActor } from '@/lib/adminAuth';
 import {
+  CONNECTOR_SALES_SINGLETON_ID,
   getConnectorSalesState,
   setConnectorSalesState,
   setConnectorStock,
@@ -10,10 +11,17 @@ import {
   type ConnectorSalesInput,
 } from '@/lib/connectorSales';
 import { revalidateLocalized } from '@/lib/revalidatePaths';
-import { CONNECTOR_ITEM_KEY } from '@/lib/printOrderItems';
-import { PRINT_STOCK_MAX, isStockAvailable, parseAdminStock, sendBackInStockEmails, waitingCount } from '@/lib/printStock';
+import prisma from '@/lib/prisma';
+import { CONNECTOR_ITEM_KEY, CONNECTOR_ITEM_TITLE } from '@/lib/printOrderItems';
+import {
+  PRINT_STOCK_MAX,
+  parseAdminStock,
+  queueBackInStockAfterSave,
+  sendMissingTranslationsEmail,
+  waitingCount,
+} from '@/lib/printStock';
 
-/// Розсилка «знову в наявності» йде після відповіді (`after`), з паузами між листами.
+/// Розсилка «знову в наявності» і лист «без перекладу» йдуть після відповіді (`after`).
 export const maxDuration = 60;
 
 /// GET — поточний стан продажу гри «Конектор».
@@ -22,7 +30,10 @@ export const maxDuration = 60;
 ///   Необовʼязкове `stock` — «В наявності, шт.» (ціле 0…100000 або null/'' — не вести).
 ///   Лише `{ stock }` без `paused` — змінити тільки залишок, стан продажу й тексти не чіпати.
 /// Відповідь: `{ sales, waiting, backInStockQueued? }` — `waiting`: скільки людей чекає листа
-/// «знову в наявності»; якщо гру знову можна купити, а на неї чекають, — їм іде лист.
+/// «знову в наявності»; якщо гра перейшла в «можна купити» (піднято залишок з 0 або знято
+/// паузу при залишку null/>0), а на неї чекають, — їм іде лист (`backInStockTrigger`).
+/// Змінено українські текст кнопки / пояснення паузи, а EN/PL порожні — лист «товар без
+/// перекладу» на `PRINT_NOTIFY_EMAILS`.
 
 export async function GET(req: NextRequest) {
   if (!(await isAdmin(req))) {
@@ -55,9 +66,13 @@ export async function POST(req: NextRequest) {
     );
   }
   const actor = (await getAdminActor(req))?.email ?? null;
+  // Сирий рядок ДО збереження (без підставлених дефолтів): для переходу «купити не можна →
+  // можна» і для зміни українських текстів паузи. Рядка нема — продаж відкритий.
+  const before = await prisma.connectorSalesSetting.findUnique({ where: { id: CONNECTOR_SALES_SINGLETON_ID } });
+  const beforeAvailability = before ? { stock: before.stock, paused: before.paused } : { stock: null, paused: false };
   if (hasStock && body.paused === undefined) {
     await setConnectorStock(stock, actor);
-    return respondAfterSave();
+    return respondAfterSave(beforeAvailability);
   }
   if (typeof body.paused !== 'boolean') {
     return NextResponse.json({ error: 'paused має бути boolean' }, { status: 400 });
@@ -87,22 +102,31 @@ export async function POST(req: NextRequest) {
   }
   await setConnectorSalesState({ paused: body.paused, texts }, actor);
   if (hasStock) await setConnectorStock(stock, actor);
-  return respondAfterSave();
+  after(() =>
+    sendMissingTranslationsEmail({
+      title: CONNECTOR_ITEM_TITLE,
+      before: before ?? {},
+      after: {
+        pausedLabel: texts.uk.label,
+        pausedLabelEn: texts.en.label,
+        pausedLabelPl: texts.pl.label,
+        pausedNote: texts.uk.note,
+        pausedNoteEn: texts.en.note,
+        pausedNotePl: texts.pl.note,
+      },
+    }).then(() => undefined),
+  );
+  return respondAfterSave(beforeAvailability);
 }
 
-async function respondAfterSave() {
+async function respondAfterSave(before: { stock: number | null; paused: boolean }) {
   // Сторінки гри мають revalidate=0, але перестраховуємось для кешу маршруту.
   revalidateLocalized('/games');
   revalidateLocalized('/links/connector');
   const sales = await getConnectorSalesState();
-  let waiting = await waitingCount(CONNECTOR_ITEM_KEY);
-  let backInStockQueued = 0;
-  // Гру знову можна купити, а на неї чекають — розсилка після відповіді адміну.
+  // Гра перейшла в «можна купити», а на неї чекають — розсилка після відповіді адміну.
   // Повернення резерву сюди не веде: розсилку запускає лише збереження в адмінці.
-  if (waiting > 0 && isStockAvailable(sales)) {
-    backInStockQueued = waiting;
-    waiting = 0;
-    after(() => sendBackInStockEmails(CONNECTOR_ITEM_KEY).then(() => undefined));
-  }
+  const backInStockQueued = await queueBackInStockAfterSave(CONNECTOR_ITEM_KEY, before);
+  const waiting = backInStockQueued > 0 ? 0 : await waitingCount(CONNECTOR_ITEM_KEY);
   return NextResponse.json({ sales, waiting, backInStockQueued });
 }

@@ -204,6 +204,7 @@ export default function ConnectorClient({ content, currency, price, oldPrice, ga
                     {pausedLabel}
                   </button>
                   {pausedNote && <p className="text-[#003d30]/60 text-[11px] text-center mt-2 leading-snug">{pausedNote}</p>}
+                  <StockNotifyForm productKey="connector" labels={content.stock} />
                 </>
               ) : gameStock === 0 ? (
                 <div data-out-of-stock="true" className="flex w-full flex-col items-stretch">

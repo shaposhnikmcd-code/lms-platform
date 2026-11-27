@@ -1,19 +1,32 @@
+import { after } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { sendEmail, esc, appBaseUrl } from "@/lib/mailer";
+import { notifyManagersLowStock } from "@/lib/connectorNotifications";
 import { CONNECTOR_SALES_SINGLETON_ID } from "@/lib/connectorSales";
 import { CONNECTOR_ITEM_KEY, CONNECTOR_ITEM_TITLE } from "@/lib/printOrderItems";
 import {
   PRINT_STOCK_RESERVATION_MINUTES,
   LATE_PAYMENT_STOCK_WARNING,
+  backInStockTrigger,
   isStockAvailable,
   sortStockLines,
+  stockThresholdCrossing,
   stockLinesForOrder,
   stockReturnPlan,
   stockSubscriptionPendingKey,
+  type StockCrossing,
   type StockLine,
   type StockShortage,
 } from "@/lib/printStockRules";
+import {
+  describeMissingTranslations,
+  hasMissingTranslations,
+  missingTranslations,
+  printNotifyEmails,
+  ukTextsChanged,
+  type TranslatableTexts,
+} from "@/lib/printTranslations";
 
 /// Залишки «Поліграфії» і гри «Конектор» — усе, що пише й читає БД.
 /// Чисті правила (план повернення, валідація поля адмінки) — `lib/printStockRules.ts`.
@@ -42,19 +55,33 @@ export class OutOfStockError extends Error {
 /// Списати залишок під рядки замовлення. Викликати лише всередині транзакції: при
 /// нестачі повертає перелік `shortages`, і викликач МУСИТЬ відкотити транзакцію (кинути
 /// `OutOfStockError`), бо інші рядки вже списані. `tracked` — чи хоч один рядок реально
-/// зменшив залишок (у товару, чий залишок ведеться).
-export async function reserveStock(tx: Tx, lines: StockLine[]): Promise<{ shortages: StockShortage[]; tracked: boolean }> {
+/// зменшив залишок (у товару, чий залишок ведеться). `crossings` — товари, чий залишок
+/// цим списанням перетнув поріг «мало» / «0» (старе й нове значення — з того самого
+/// атомарного UPDATE … RETURNING, без окремого читання); сповіщати менеджерів —
+/// ПІСЛЯ коміту транзакції (`notifyManagersLowStock`).
+export async function reserveStock(
+  tx: Tx,
+  lines: StockLine[],
+): Promise<{ shortages: StockShortage[]; tracked: boolean; crossings: StockCrossing[] }> {
   const shortages: StockShortage[] = [];
+  const crossings: StockCrossing[] = [];
   let tracked = false;
+  const noteCrossing = (key: string, title: string, row: { before: number | null; after: number | null }) => {
+    const kind = stockThresholdCrossing(row.before, row.after);
+    if (kind) crossings.push({ key, title, kind, left: row.after ?? 0 });
+  };
   for (const line of sortStockLines(lines)) {
     const q = line.quantity;
     if (line.key === CONNECTOR_ITEM_KEY) {
-      const rows = await tx.$queryRaw<{ stock: number | null }[]>`
+      const rows = await tx.$queryRaw<{ before: number | null; after: number | null }[]>`
         UPDATE "ConnectorSalesSetting" SET "stock" = "stock" - ${q}
         WHERE "id" = ${CONNECTOR_SALES_SINGLETON_ID} AND ("stock" IS NULL OR "stock" >= ${q})
-        RETURNING "stock"`;
+        RETURNING ("stock" + ${q})::int AS "before", "stock" AS "after"`;
       if (rows.length > 0) {
-        if (rows[0].stock !== null) tracked = true;
+        if (rows[0].after !== null) {
+          tracked = true;
+          noteCrossing(CONNECTOR_ITEM_KEY, CONNECTOR_ITEM_TITLE, rows[0]);
+        }
         continue;
       }
       // Рядка налаштувань нема взагалі — залишок не ведеться (продаж відкритий).
@@ -63,12 +90,15 @@ export async function reserveStock(tx: Tx, lines: StockLine[]): Promise<{ shorta
       if (cur.length === 0) continue;
       shortages.push({ productId: line.key, available: cur[0].stock ?? 0 });
     } else {
-      const rows = await tx.$queryRaw<{ stock: number | null }[]>`
+      const rows = await tx.$queryRaw<{ before: number | null; after: number | null; title: string }[]>`
         UPDATE "PrintProduct" SET "stock" = "stock" - ${q}
         WHERE "id" = ${line.key} AND ("stock" IS NULL OR "stock" >= ${q})
-        RETURNING "stock"`;
+        RETURNING ("stock" + ${q})::int AS "before", "stock" AS "after", "titleUk" AS "title"`;
       if (rows.length > 0) {
-        if (rows[0].stock !== null) tracked = true;
+        if (rows[0].after !== null) {
+          tracked = true;
+          noteCrossing(line.key, rows[0].title, rows[0]);
+        }
         continue;
       }
       const cur = await tx.$queryRaw<{ stock: number | null }[]>`
@@ -76,7 +106,7 @@ export async function reserveStock(tx: Tx, lines: StockLine[]): Promise<{ shorta
       shortages.push({ productId: line.key, available: cur[0]?.stock ?? 0 });
     }
   }
-  return { shortages, tracked };
+  return { shortages, tracked, crossings };
 }
 
 /// Поточні залишки для ключів (`'connector'` / id товару). `null` — не ведеться.
@@ -190,15 +220,18 @@ export async function reReserveAfterLatePayment(
     if (!order || !order.stockReleasedAt) return { result: "not_needed", warning: null };
 
     try {
-      await prisma.$transaction(async (tx) => {
+      const crossings = await prisma.$transaction(async (tx) => {
         const claim = await tx.connectorOrder.updateMany({
           where: { id: order.id, stockReleasedAt: { not: null } },
           data: { stockReleasedAt: null, stockReservedAt: new Date() },
         });
         if (claim.count === 0) throw new Error("not_needed");
-        const { shortages } = await reserveStock(tx, stockLinesForOrder(order.items));
-        if (shortages.length > 0) throw new OutOfStockError(shortages);
+        const r = await reserveStock(tx, stockLinesForOrder(order.items));
+        if (r.shortages.length > 0) throw new OutOfStockError(r.shortages);
+        return r.crossings;
       });
+      // Повторне списання — теж списання: перетнуло поріг — сигнал менеджерам (не кидає).
+      await notifyManagersLowStock(crossings);
       return { result: "reserved", warning: null };
     } catch (e) {
       if (e instanceof Error && e.message === "not_needed") return { result: "not_needed", warning: null };
@@ -228,14 +261,21 @@ export async function reReserveAfterLatePayment(
 }
 
 /// Зовнішній продаж гри (сайт Тетяни): мінус одна гра без відмови, лише коли залишок
-/// ведеться. Нижче нуля не опускаємо. Не кидає.
-export async function decrementGameStockForExternalSale(): Promise<void> {
+/// ведеться і ще не 0 (нижче нуля не опускаємо; при 0 — нічого не міняємо). Повертає перетин
+/// порогу для сигналу менеджерам (старе = нове + 1, бо UPDATE спрацьовує лише при stock > 0).
+/// Не кидає.
+export async function decrementGameStockForExternalSale(): Promise<StockCrossing[]> {
   try {
-    await prisma.$executeRaw`
-      UPDATE "ConnectorSalesSetting" SET "stock" = GREATEST("stock" - 1, 0)
-      WHERE "id" = ${CONNECTOR_SALES_SINGLETON_ID} AND "stock" IS NOT NULL`;
+    const rows = await prisma.$queryRaw<{ before: number; after: number }[]>`
+      UPDATE "ConnectorSalesSetting" SET "stock" = "stock" - 1
+      WHERE "id" = ${CONNECTOR_SALES_SINGLETON_ID} AND "stock" IS NOT NULL AND "stock" > 0
+      RETURNING ("stock" + 1)::int AS "before", "stock" AS "after"`;
+    if (rows.length === 0) return [];
+    const kind = stockThresholdCrossing(rows[0].before, rows[0].after);
+    return kind ? [{ key: CONNECTOR_ITEM_KEY, title: CONNECTOR_ITEM_TITLE, kind, left: rows[0].after }] : [];
   } catch (e) {
     console.error("[printStock] external sale stock decrement failed:", e);
+    return [];
   }
 }
 
@@ -381,4 +421,99 @@ export async function sendBackInStockEmails(productKey: string): Promise<{ sent:
     console.error("[printStock] sendBackInStockEmails failed:", productKey, e);
   }
   return { sent, failed };
+}
+
+/// Після збереження товару чи гри в адмінці: якщо стан перейшов у «можна купити» (або
+/// товар і був доступний, а хтось ще чекає після збою/ліміту), — розсилка тим, хто чекає,
+/// ПІСЛЯ відповіді адміну (`after`). Те саме правило для обох API адмінки.
+/// `before` — стан до збереження (null — невідомо, рахується як «купити не можна»).
+/// Повертає, скільки листів поставлено в чергу (0 — розсилки нема). Викликати лише з
+/// обробника запиту (через `after`). Не кидає.
+export async function queueBackInStockAfterSave(
+  productKey: string,
+  before: { stock: number | null; paused: boolean; active?: boolean } | null,
+): Promise<number> {
+  try {
+    const target = await stockTarget(productKey);
+    if (!target) return 0;
+    const waiting = await waitingCount(productKey);
+    const trigger = backInStockTrigger(before, target, waiting);
+    if (!trigger) return 0;
+    console.log(`[printStock] back-in-stock ${productKey}: ${trigger}, waiting=${waiting}`);
+    after(() => sendBackInStockEmails(productKey).then(() => undefined));
+    return waiting;
+  } catch (e) {
+    console.error("[printStock] queueBackInStockAfterSave failed:", productKey, e);
+    return 0;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Лист «товар без перекладу»
+// ─────────────────────────────────────────────────────────────────────────────
+
+function missingTranslationsHtml(args: {
+  title: string;
+  missingLine: string;
+  uk: TranslatableTexts;
+  adminUrl: string;
+}): string {
+  const row = (label: string, value: string | null | undefined) =>
+    value && value.trim()
+      ? `<p style="margin:14px 0 4px;color:#78716c;font-size:13px">${esc(label)}</p>
+         <div style="white-space:pre-wrap;background:#faf7f0;border:1px solid #eee4cf;border-radius:8px;padding:10px 12px">${esc(value)}</div>`
+      : "";
+  return `
+  <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f6f1e7;padding:24px;color:#1c1917">
+    <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e7e0d0;border-radius:12px;overflow:hidden">
+      <div style="background:#12281F;color:#F2C76D;padding:22px 28px;font-size:20px;font-weight:600">Товар без перекладу</div>
+      <div style="padding:24px 28px;font-size:15px;line-height:1.6;color:#292524">
+        <p style="margin:0 0 8px;font-weight:600">${esc(args.title)}</p>
+        <p style="margin:0 0 8px">Бракує перекладу: <strong>${esc(args.missingLine)}</strong></p>
+        <p style="margin:0 0 8px;color:#57534e">Англо- і польськомовні відвідувачі бачать на місці цих полів українське або нічого. Українські тексти для перекладу:</p>
+        ${row("Назва (UK)", args.uk.titleUk)}
+        ${row("Опис (UK)", args.uk.descriptionUk)}
+        ${row("Текст кнопки паузи (UK)", args.uk.pausedLabel)}
+        ${row("Пояснення паузи (UK)", args.uk.pausedNote)}
+        <p style="margin:22px 0 6px"><a href="${esc(args.adminUrl)}" style="display:inline-block;background:#D4A843;color:#12281F;padding:12px 26px;text-decoration:none;border-radius:8px;font-weight:700">Відкрити адмінку «Поліграфія»</a></p>
+        <p style="color:#78716c;font-size:13px">Переклади вносяться у вкладці «Товари».</p>
+      </div>
+    </div>
+    <div style="text-align:center;color:#a8a29e;font-size:11px;margin-top:16px">UIMP · автоматичне службове повідомлення</div>
+  </div>`;
+}
+
+/// Лист «товар без перекладу» на `PRINT_NOTIFY_EMAILS` (без env — edu@): лише коли
+/// збереження змінило українські тексти (або товар щойно створено, `before = null`) і
+/// бракує англійського чи польського перекладу. Не кидає — збій листа не ламає збереження.
+/// Повертає, чи лист пішов (або гард середовища його свідомо пропустив).
+export async function sendMissingTranslationsEmail(args: {
+  title: string;
+  before: TranslatableTexts | null;
+  after: TranslatableTexts;
+}): Promise<boolean> {
+  try {
+    if (!ukTextsChanged(args.before, args.after)) return false;
+    const missing = missingTranslations(args.after);
+    if (!hasMissingTranslations(missing)) return false;
+    const missingLine = describeMissingTranslations(missing);
+    const html = missingTranslationsHtml({
+      title: args.title,
+      missingLine,
+      uk: args.after,
+      adminUrl: `${appBaseUrl()}/dashboard/admin/connector`,
+    });
+    let ok = true;
+    for (const to of printNotifyEmails()) {
+      const r = await sendEmail({ to, subject: `Поліграфія: товар без перекладу — ${args.title}`, html });
+      if (!r.ok) {
+        ok = false;
+        console.error("[printStock] missing-translations email failed:", to, r.error);
+      }
+    }
+    return ok;
+  } catch (e) {
+    console.error("[printStock] sendMissingTranslationsEmail failed:", args.title, e);
+    return false;
+  }
 }

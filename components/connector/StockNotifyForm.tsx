@@ -28,7 +28,7 @@ export interface StockLabels {
 }
 
 /// Скільки одиниць вважаємо «мало» — показуємо «Лишилось N».
-export const STOCK_FEW_MAX = 5;
+export { STOCK_FEW_MAX } from '@/lib/printStockRules';
 
 /// Запасні (українські) тексти, якщо сторінка не передала свої.
 export const DEFAULT_STOCK_LABELS: StockLabels = {

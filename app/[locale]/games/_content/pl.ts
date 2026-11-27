@@ -27,6 +27,7 @@ export const gamesContent = {
   addToOrder: "Do zamówienia",
   inOrder: "W zamówieniu: {n}",
   more: "Szczegóły",
+  less: "Zwiń",
   qtyLess: "Mniej",
   qtyMore: "Więcej",
   photoOpen: "Powiększ zdjęcie",

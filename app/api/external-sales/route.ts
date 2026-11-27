@@ -4,7 +4,7 @@ import prisma from '@/lib/prisma';
 import { Prisma } from '@prisma/client';
 import { timingSafeEqualStr } from '@/lib/authTiming';
 import { provisionPayment } from '@/lib/paymentProvisioning';
-import { notifyManagers, isNotificationDelivered } from '@/lib/connectorNotifications';
+import { notifyManagers, isNotificationDelivered, notifyManagersLowStock } from '@/lib/connectorNotifications';
 import { alertStuckPayments } from '@/lib/paymentAlerts';
 import { decrementGameStockForExternalSale } from '@/lib/printStock';
 
@@ -302,7 +302,8 @@ async function handleConnector(p: ConnectorSalePayload) {
 
   // Гра продана на іншому сайті — мінус одна з залишку (лише коли залишок ведеться),
   // без відмови: гроші вже взяті, нижче нуля не опускаємо. Повтор вебхука сюди не доходить.
-  await decrementGameStockForExternalSale();
+  // Залишок перетнув поріг «мало» / «0» — сигнал менеджерам у Telegram (не кидає).
+  await notifyManagersLowStock(await decrementGameStockForExternalSale());
 
   // Замовлення прийшло вже ОПЛАЧЕНИМ, тож менеджерам потрібна та сама нотифікація
   // 'paid', що й з WFP-callback-у — інакше оплачена гра із зовнішнього сайту тихо

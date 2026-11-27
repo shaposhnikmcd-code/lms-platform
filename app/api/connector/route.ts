@@ -1,14 +1,14 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import crypto from 'crypto';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import prisma from '@/lib/prisma';
 import { isPromoWindowActive } from '@/lib/paymentPricing';
-import { notifyManagers } from '@/lib/connectorNotifications';
+import { notifyManagers, notifyManagersLowStock } from '@/lib/connectorNotifications';
 import { getConnectorPricing } from '@/lib/connectorPricing';
 import { getConnectorSalesState } from '@/lib/connectorSales';
 import { checkRateLimit } from '@/lib/ratelimit';
-import { reserveStock, OutOfStockError, releaseExpiredStockReservations } from '@/lib/printStock';
+import { reserveStock, OutOfStockError, releaseExpiredStockReservations, type StockCrossing } from '@/lib/printStock';
 import { sendConnectorTrackingEmail, shouldSendTrackingEmail } from '@/lib/connectorBuyerEmails';
 import {
   CONNECTOR_ITEM_KEY,
@@ -234,13 +234,18 @@ export async function POST(req: NextRequest) {
     // Списання залишку і створення замовлення — одна транзакція: не вистачило хоч одного
     // товару — нічого не списано і замовлення немає. Адмін/менеджер списує так само.
     let order;
+    /// Перетини порогу залишку («закінчується» / «закінчився») — сигнал менеджерам лише
+    /// після коміту: відкочена транзакція нічого не списала.
+    let crossings: StockCrossing[] = [];
     try {
       order = await prisma.$transaction(async (tx) => {
-        const { shortages, tracked } = await reserveStock(
+        const reserved = await reserveStock(
           tx,
           [...wanted].map(([key, quantity]) => ({ key, quantity })),
         );
+        const { shortages, tracked } = reserved;
         if (shortages.length > 0) throw new OutOfStockError(shortages);
+        crossings = reserved.crossings;
         return tx.connectorOrder.create({
           data: {
             orderReference,
@@ -282,6 +287,12 @@ export async function POST(req: NextRequest) {
     notifyManagers('new', order).catch((e) =>
       console.error('[connector POST] notifyManagers failed:', e),
     );
+    // Залишок перетнув поріг — Telegram менеджерам після відповіді (`after`), збій не
+    // ламає замовлення (`notifyManagersLowStock` не кидає).
+    if (crossings.length > 0) {
+      const toSignal = crossings;
+      after(() => notifyManagersLowStock(toSignal).then(() => undefined));
+    }
 
     return NextResponse.json({ success: true, orderId: order.id, orderReference });
   } catch (error) {

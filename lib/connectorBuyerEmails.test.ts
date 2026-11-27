@@ -9,8 +9,61 @@ import {
   shouldSendPaidEmail,
   shouldSendTrackingEmail,
   novaPoshtaTrackingUrl,
+  paidEmailRetryDecision,
+  paidEmailRetryWindowStart,
+  callbackLogSaysPaidEmailHandled,
+  PAID_EMAIL_RETRY_SINCE,
   type BuyerEmailOrder,
 } from './connectorBuyerEmails';
+
+// ─── нічний добір листа «прийнято» ───────────────────────────────────────────
+const NOW = new Date('2026-12-10T04:45:00Z');
+const paidOrder = {
+  paymentStatus: 'PAID',
+  source: 'UIMP',
+  email: 'buyer@example.com',
+  paidAt: new Date('2026-12-09T12:00:00Z') as Date | null,
+  buyerEmailSentAt: null as Date | null,
+  managerNote: null as string | null,
+};
+const ctx = { now: NOW, amountMismatch: false, sentPerCallbackLog: false };
+
+test('cron: оплачене вчора, лист не пішов — слати', () => {
+  assert.equal(paidEmailRetryDecision(paidOrder, ctx), 'send');
+});
+
+test('cron: уже позначено, не оплачене, зовнішній продаж, без пошти — не чіпати', () => {
+  assert.equal(paidEmailRetryDecision({ ...paidOrder, buyerEmailSentAt: NOW }, ctx), 'skip');
+  assert.equal(paidEmailRetryDecision({ ...paidOrder, paymentStatus: 'PENDING' }, ctx), 'skip');
+  assert.equal(paidEmailRetryDecision({ ...paidOrder, source: 'TETYANA' }, ctx), 'skip');
+  assert.equal(paidEmailRetryDecision({ ...paidOrder, email: ' ' }, ctx), 'skip');
+});
+
+test('cron: старше 7 днів або до 27.11.2026 — не чіпати', () => {
+  assert.equal(paidEmailRetryDecision({ ...paidOrder, paidAt: new Date('2026-12-02T12:00:00Z') }, ctx), 'skip');
+  assert.equal(paidEmailRetryDecision({ ...paidOrder, paidAt: new Date('2026-12-03T12:00:00Z') }, ctx), 'send');
+  const early = { now: new Date('2026-11-29T04:45:00Z'), amountMismatch: false, sentPerCallbackLog: false };
+  assert.equal(paidEmailRetryDecision({ ...paidOrder, paidAt: new Date('2026-11-26T20:00:00Z') }, early), 'skip');
+  assert.equal(paidEmailRetryDecision({ ...paidOrder, paidAt: new Date('2026-11-27T09:00:00Z') }, early), 'send');
+  assert.equal(paidEmailRetryWindowStart(early.now).getTime(), PAID_EMAIL_RETRY_SINCE.getTime());
+  assert.equal(paidEmailRetryDecision({ ...paidOrder, paidAt: null }, ctx), 'skip');
+});
+
+test('cron: розбіжність суми (журнал або позначка менеджеру) — не чіпати', () => {
+  assert.equal(paidEmailRetryDecision(paidOrder, { ...ctx, amountMismatch: true }), 'skip');
+  assert.equal(
+    paidEmailRetryDecision({ ...paidOrder, managerNote: '⚠️ РОЗБІЖНІСТЬ СУМИ: сплачено 1 ₴ із 500 ₴' }, ctx),
+    'skip',
+  );
+});
+
+test('cron: лист пішов ще старим кодом (журнал callback-а) — лише позначка', () => {
+  assert.equal(callbackLogSaysPaidEmailHandled('connector:paid,connector:managers_notified,connector:buyer_email_sent'), true);
+  assert.equal(callbackLogSaysPaidEmailHandled('connector:paid,connector:buyer_email_skipped'), true);
+  assert.equal(callbackLogSaysPaidEmailHandled('connector:paid,connector:buyer_email_failed'), false);
+  assert.equal(callbackLogSaysPaidEmailHandled(null), false);
+  assert.equal(paidEmailRetryDecision(paidOrder, { ...ctx, sentPerCallbackLog: true }), 'mark_sent');
+});
 
 const base: BuyerEmailOrder = {
   email: 'buyer@example.com',

@@ -27,6 +27,7 @@ export const gamesContent = {
   addToOrder: "Add to order",
   inOrder: "In your order: {n}",
   more: "Details",
+  less: "Collapse",
   qtyLess: "Fewer",
   qtyMore: "More",
   photoOpen: "Enlarge photo",

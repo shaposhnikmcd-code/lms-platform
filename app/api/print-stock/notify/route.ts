@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit } from '@/lib/ratelimit';
 import { CONNECTOR_ITEM_KEY } from '@/lib/printOrderItems';
-import { stockTarget, subscribeStockNotify } from '@/lib/printStock';
+import { isStockAvailable, stockTarget, subscribeStockNotify } from '@/lib/printStock';
 
 /// «Повідомити, коли зʼявиться» на /games. Публічний.
 /// POST `{ productId: 'connector' | <id товару>, email, locale: 'uk'|'en'|'pl' }`.
@@ -9,8 +9,9 @@ import { stockTarget, subscribeStockNotify } from '@/lib/printStock';
 ///       відповідь не каже, чи пошта вже була).
 ///   400 `{ success: false, error: 'invalid_email' | 'invalid_product' }`.
 ///   404 `{ success: false, error: 'product_not_found' }`.
-///   409 `{ success: false, error: 'in_stock', stock: number | null }` — товар є (або залишок
-///       не ведеться): підписка приймається лише коли залишок справді 0.
+///   409 `{ success: false, error: 'in_stock', stock: number | null }` — товар зараз можна
+///       купити (`isStockAvailable`): підписка приймається, лише коли купити НЕ можна —
+///       залишок 0 АБО продаж зупинено (пауза), для гри так само.
 ///   429 — ліміт запитів (`printStockNotify`).
 
 const EMAIL_MAX = 254;
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
     if (!target || (productKey !== CONNECTOR_ITEM_KEY && !target.active)) {
       return NextResponse.json({ success: false, error: 'product_not_found' }, { status: 404 });
     }
-    if (target.stock !== 0) {
+    if (isStockAvailable(target)) {
       return NextResponse.json({ success: false, error: 'in_stock', stock: target.stock }, { status: 409 });
     }
 

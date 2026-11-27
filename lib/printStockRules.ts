@@ -77,10 +77,65 @@ export function parseAdminStock(raw: unknown): number | null | "invalid" {
   return raw;
 }
 
-/// Товар знову можна купити: видно на сайті, продаж не зупинено, залишок не 0.
+/// «Лишилось N» на сайті і сигнал менеджерам «Закінчується» — при залишку 1…STOCK_FEW_MAX.
+/// Одне джерело порога для сторінки й сповіщень.
+export const STOCK_FEW_MAX = 5;
+
+/// ЄДИНЕ правило «чи можна купити зараз» (товар каталогу або гра): видно на сайті, продаж
+/// не зупинено І (залишок не ведеться АБО > 0). Ним користуються: підписка «повідомити»
+/// (приймається, коли купити НЕ можна), розсилка «знову в наявності», адмінка.
 export function isStockAvailable(p: { stock: number | null; paused: boolean; active?: boolean }): boolean {
   if (p.active === false || p.paused) return false;
   return p.stock === null || p.stock > 0;
+}
+
+type Availability = { stock: number | null; paused: boolean; active?: boolean };
+
+/// Чи запускати розсилку «знову в наявності» після збереження в адмінці.
+/// `became_available` — стан перейшов із «купити не можна» в «можна» (піднято залишок з 0
+/// або знято паузу при залишку null/>0). `leftover` — товар і до збереження був доступний,
+/// але хтось ще чекає (минулого разу пошта відмовила чи впертись у ліміт листів за раз) —
+/// дочищаємо. null — не запускати (купити досі не можна або ніхто не чекає).
+export function backInStockTrigger(
+  before: Availability | null,
+  after: Availability,
+  waiting: number,
+): "became_available" | "leftover" | null {
+  if (waiting <= 0 || !isStockAvailable(after)) return null;
+  return before && isStockAvailable(before) ? "leftover" : "became_available";
+}
+
+/// Перетин порогу залишку при списанні (результат атомарного UPDATE … RETURNING):
+/// `'out'` — було > 0, стало 0; `'low'` — було > STOCK_FEW_MAX, стало 1…STOCK_FEW_MAX.
+/// Обидва пороги одразу (напр. 7 → 0) — лише `'out'`. Залишок не ведеться (null) — null.
+export function stockThresholdCrossing(
+  before: number | null | undefined,
+  after: number | null | undefined,
+  fewMax: number = STOCK_FEW_MAX,
+): "low" | "out" | null {
+  if (typeof before !== "number" || typeof after !== "number") return null;
+  if (after >= before) return null;
+  if (before > 0 && after <= 0) return "out";
+  if (before > fewMax && after <= fewMax) return "low";
+  return null;
+}
+
+/// Перетин порогу по одному товару — для сповіщення менеджерам.
+export interface StockCrossing {
+  /// `'connector'` або id товару каталогу.
+  key: string;
+  /// Назва українською (як у листах і замовленнях).
+  title: string;
+  kind: "low" | "out";
+  /// Залишок після списання.
+  left: number;
+}
+
+/// Текст повідомлення менеджерам у Telegram (HTML-режим; назву екранує викликач-функція).
+export function lowStockMessageLine(c: Pick<StockCrossing, "title" | "kind" | "left">, escape: (s: string) => string = (s) => s): string {
+  return c.kind === "out"
+    ? `⛔ <b>Закінчився: ${escape(c.title)}.</b> Продаж на сайті зупинився сам. Залишок оновлюється в адмінці → Товари.`
+    : `⚠️ <b>Закінчується: ${escape(c.title)}</b> — лишилось ${c.left} шт.`;
 }
 
 /// Ключ незавершеної підписки «повідомити»: унікальний серед ще не сповіщених.

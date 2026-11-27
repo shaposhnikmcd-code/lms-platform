@@ -138,8 +138,8 @@ export default function ConnectorView({
       theme={theme}
       setTheme={setTheme}
       eyebrow=""
-      title="Конектор"
-      subtitle="Замовлення гри й товарів поліграфії — статистика, історія, фільтри"
+      title="Поліграфія"
+      subtitle="Замовлення гри й товарів — статистика, історія, фільтри"
       maxWidth="max-w-7xl"
       compact
       rightSlot={

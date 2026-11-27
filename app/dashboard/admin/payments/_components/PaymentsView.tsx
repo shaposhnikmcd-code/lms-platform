@@ -215,7 +215,7 @@ export default function PaymentsView({ rows }: { rows: Row[] }) {
       setTheme={setTheme}
       eyebrow="Admin · Платежі"
       title="Платежі"
-      subtitle="Транзакції за курси, пакети, подарункові сертифікати та замовлення Конектора."
+      subtitle="Транзакції за курси, пакети, подарункові сертифікати та замовлення поліграфії."
       maxWidth="max-w-7xl"
     >
       {/* KPI strip */}

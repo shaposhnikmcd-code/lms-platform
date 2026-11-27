@@ -31,7 +31,7 @@ import { archiveDuplicatePendingSubscriptions } from '@/lib/yearlyProgramDedup';
 import { CALLBACK_LOG_SUB_ACTION_PREFIX } from '@/lib/yearlyProgramIssues';
 import { notifyManagers as notifyConnectorManagers, isNotificationDelivered as isConnectorNotificationDelivered } from '@/lib/connectorNotifications';
 import { reReserveAfterLatePayment, releaseOrderStockByReference } from '@/lib/printStock';
-import { sendConnectorOrderPaidEmail } from '@/lib/connectorBuyerEmails';
+import { sendOrderPaidEmailOnce, CONNECTOR_AMOUNT_MISMATCH_NOTE_MARKER } from '@/lib/connectorBuyerEmails';
 
 /// Логін мерчанта WayForPay з тіла callback-у — того, чиїм секретом уже перевірено підпис.
 /// Саме він пишеться в `Payment.wfpMerchantAccount`: після переходу на новий мерчант
@@ -204,7 +204,7 @@ export async function POST(req: NextRequest) {
             // стояти явне «не відправляти»: у списку замовлень видно суму З БД, а не
             // фактично списану, тож без помітки менеджер відправить гру собі у збиток.
             const mismatchWarning = amountCheck.mismatch
-              ? `⚠️ РОЗБІЖНІСТЬ СУМИ: сплачено ${amountCheck.callbackAmount} ₴ із ${existing.amount} ₴ — НЕ відправляти замовлення до з'ясування`
+              ? `⚠️ ${CONNECTOR_AMOUNT_MISMATCH_NOTE_MARKER}: сплачено ${amountCheck.callbackAmount} ₴ із ${existing.amount} ₴ — НЕ відправляти замовлення до з'ясування`
               : null;
 
             if (mismatchWarning) {
@@ -266,21 +266,22 @@ export async function POST(req: NextRequest) {
                 actions.push('connector:notify_failed');
               }
 
-              // Лист покупцеві «замовлення прийнято». Сюди потрапляє лише переможець claim-у
-              // вище, тож повторний callback листа не дублює. При розбіжності суми не шлемо —
-              // замовлення «не відправляти до з'ясування».
+              // Лист покупцеві «замовлення прийнято». Рівно один раз: claim `buyerEmailSentAt`
+              // до відправки, збій — позначку знято, і нічний reconcile-payments добере лист.
+              // При розбіжності суми не шлемо — замовлення «не відправляти до з'ясування»
+              // (cron таке замовлення теж не чіпає: skipReason `amount_mismatch` і позначка в
+              // `managerNote`). Назви дій у журналі — ті самі, їх читає cron.
               if (!mismatchWarning) {
-                try {
-                  const buyerItems = await prisma.connectorOrderItem.findMany({
-                    where: { orderId: paidOrder.id },
-                    select: { productId: true, title: true, quantity: true },
-                  });
-                  const buyerMail = await sendConnectorOrderPaidEmail({ ...paidOrder, items: buyerItems });
-                  actions.push(buyerMail.sent ? 'connector:buyer_email_sent' : buyerMail.skipped ? 'connector:buyer_email_skipped' : 'connector:buyer_email_failed');
-                } catch (e) {
-                  console.error('[wfp callback] connector buyer email failed:', e);
-                  actions.push('connector:buyer_email_failed');
-                }
+                const buyerMail = await sendOrderPaidEmailOnce(paidOrder.id);
+                actions.push(
+                  buyerMail === 'sent'
+                    ? 'connector:buyer_email_sent'
+                    : buyerMail === 'skipped_guard'
+                      ? 'connector:buyer_email_skipped'
+                      : buyerMail === 'failed'
+                        ? 'connector:buyer_email_failed'
+                        : `connector:buyer_email_${buyerMail}`,
+                );
               }
             }
           }

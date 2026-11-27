@@ -12,7 +12,70 @@ import {
   isStockAvailable,
   stockSubscriptionPendingKey,
   PRINT_STOCK_RESERVATION_MINUTES,
+  backInStockTrigger,
+  stockThresholdCrossing,
+  lowStockMessageLine,
+  STOCK_FEW_MAX,
 } from './printStockRules';
+
+test('можна купити: пауза при будь-якому залишку — ні; залишок null — так', () => {
+  assert.equal(isStockAvailable({ stock: null, paused: true }), false);
+  assert.equal(isStockAvailable({ stock: 0, paused: true }), false);
+  assert.equal(isStockAvailable({ stock: null, paused: false, active: true }), true);
+});
+
+test('розсилка: зняли паузу при залишку 0 — ні; при null чи >0 — так', () => {
+  assert.equal(backInStockTrigger({ stock: 0, paused: true }, { stock: 0, paused: false }, 3), null);
+  assert.equal(backInStockTrigger({ stock: null, paused: true }, { stock: null, paused: false }, 3), 'became_available');
+  assert.equal(backInStockTrigger({ stock: 4, paused: true }, { stock: 4, paused: false }, 1), 'became_available');
+});
+
+test('розсилка: підняли залишок з 0 — так, якщо хтось чекає; під паузою — ні', () => {
+  assert.equal(backInStockTrigger({ stock: 0, paused: false }, { stock: 10, paused: false }, 2), 'became_available');
+  assert.equal(backInStockTrigger({ stock: 0, paused: false }, { stock: 10, paused: false }, 0), null);
+  assert.equal(backInStockTrigger({ stock: 0, paused: true }, { stock: 10, paused: true }, 2), null);
+  assert.equal(backInStockTrigger(null, { stock: 1, paused: false }, 1), 'became_available');
+});
+
+test('розсилка: товар і був доступний, але хтось чекає (минулий збій) — дочищаємо', () => {
+  assert.equal(backInStockTrigger({ stock: 5, paused: false }, { stock: 6, paused: false }, 1), 'leftover');
+  assert.equal(backInStockTrigger({ stock: 5, paused: false }, { stock: 0, paused: false }, 1), null);
+});
+
+test('поріг: >5 → ≤5 — «закінчується», без перетину — нічого', () => {
+  assert.equal(STOCK_FEW_MAX, 5);
+  assert.equal(stockThresholdCrossing(6, 5), 'low');
+  assert.equal(stockThresholdCrossing(10, 1), 'low');
+  assert.equal(stockThresholdCrossing(5, 4), null); // уже було мало
+  assert.equal(stockThresholdCrossing(20, 6), null); // ще не мало
+  assert.equal(stockThresholdCrossing(3, 3), null);
+});
+
+test('поріг: → 0 — «закінчився»; обидва пороги одразу — лише «закінчився»', () => {
+  assert.equal(stockThresholdCrossing(1, 0), 'out');
+  assert.equal(stockThresholdCrossing(4, 0), 'out');
+  assert.equal(stockThresholdCrossing(7, 0), 'out');
+  assert.equal(stockThresholdCrossing(0, 0), null);
+});
+
+test('поріг: залишок не ведеться (null) або зростання — нічого', () => {
+  assert.equal(stockThresholdCrossing(null, null), null);
+  assert.equal(stockThresholdCrossing(undefined, 3), null);
+  assert.equal(stockThresholdCrossing(0, 5), null);
+  assert.equal(stockThresholdCrossing(5, 6), null);
+});
+
+test('текст сигналу менеджерам', () => {
+  assert.equal(
+    lowStockMessageLine({ title: 'Наліпки', kind: 'low', left: 3 }),
+    '⚠️ <b>Закінчується: Наліпки</b> — лишилось 3 шт.',
+  );
+  const out = lowStockMessageLine({ title: 'A<b>', kind: 'out', left: 0 }, (s) => s.replace(/</g, '&lt;'));
+  assert.equal(
+    out,
+    '⛔ <b>Закінчився: A&lt;b>.</b> Продаж на сайті зупинився сам. Залишок оновлюється в адмінці → Товари.',
+  );
+});
 
 test('повернення: замовлення з позиціями — по кожному товару, кількості складено', () => {
   const items = [

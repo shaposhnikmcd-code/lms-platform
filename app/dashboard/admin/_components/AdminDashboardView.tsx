@@ -75,7 +75,7 @@ export default function AdminDashboardView({ data }: { data: AdminDashboardData 
   }> = [];
   if (data.connectorAwaitingManager > 0) {
     attentionItems.push({
-      label: 'Конектор очікує менеджера',
+      label: 'Поліграфія: очікує менеджера',
       count: data.connectorAwaitingManager,
       countDisplay: String(data.connectorAwaitingManager),
       href: '/dashboard/manager',
@@ -84,7 +84,7 @@ export default function AdminDashboardView({ data }: { data: AdminDashboardData 
   }
   if (data.connectorStuckNew > 0) {
     attentionItems.push({
-      label: 'Конектор «Нове» > 12 год',
+      label: 'Поліграфія: «Нове» > 12 год',
       count: data.connectorStuckNew,
       countDisplay: String(data.connectorStuckNew),
       href: '/dashboard/manager',
@@ -93,7 +93,7 @@ export default function AdminDashboardView({ data }: { data: AdminDashboardData 
   }
   if (data.connectorStuckProcessing > 0) {
     attentionItems.push({
-      label: 'Конектор «В обробці» > 24 год',
+      label: 'Поліграфія: «В обробці» > 24 год',
       count: data.connectorStuckProcessing,
       countDisplay: String(data.connectorStuckProcessing),
       href: '/dashboard/manager',
@@ -102,7 +102,7 @@ export default function AdminDashboardView({ data }: { data: AdminDashboardData 
   }
   if (data.connectorPendingPayment > 0) {
     attentionItems.push({
-      label: 'Конектор — очікують оплати',
+      label: 'Поліграфія: очікують оплати',
       count: data.connectorPendingPayment,
       countDisplay: String(data.connectorPendingPayment),
       href: '/dashboard/manager',
@@ -179,7 +179,7 @@ export default function AdminDashboardView({ data }: { data: AdminDashboardData 
     { href: '/dashboard/admin/news', label: 'Новини', desc: 'Публікації', icon: HiOutlineNewspaper, badge: b.news },
     { href: '/dashboard/admin/specialists', label: 'Спеціалісти', desc: 'Ціни та запис', icon: HiOutlineUsers, badge: null as SectionBadge },
     { href: '/dashboard/admin/users', label: 'Користувачі', desc: 'Акаунти та ролі', icon: HiOutlineUserGroup, badge: b.users },
-    { href: '/dashboard/admin/connector', label: 'Конектор', desc: 'Замовлення гри', icon: HiOutlineCubeTransparent, badge: b.connector },
+    { href: '/dashboard/admin/connector', label: 'Поліграфія', desc: 'Замовлення гри й товарів', icon: HiOutlineCubeTransparent, badge: b.connector },
     { href: '/dashboard/admin/payments', label: 'Платежі', desc: 'Транзакції', icon: HiOutlineCreditCard, badge: b.payments },
     { href: '/dashboard/admin/payment-logs', label: 'Логи', desc: 'WayForPay callback-и', icon: HiOutlineClock, badge: null as SectionBadge },
   ];

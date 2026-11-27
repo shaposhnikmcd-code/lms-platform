@@ -397,9 +397,9 @@ export default function ManagerDashboardClient() {
     <AdminShell
       theme={theme}
       setTheme={setTheme}
-      eyebrow="Manager · Connector"
-      title="Гра «Конектор»"
-      subtitle="Замовлення — статуси, ТТН, нотатки, швидке редагування"
+      eyebrow="Manager · Поліграфія"
+      title="Поліграфія"
+      subtitle="Замовлення гри й товарів — статуси, ТТН, нотатки, швидке редагування"
       maxWidth="max-w-[1400px]"
       rightSlot={
         <button

@@ -7,12 +7,20 @@ import type { Theme } from '../../_components/adminTheme';
 import { AdminPanel } from '../../_components/AdminShell';
 import type { ConnectorSalesState, ConnectorSalesLocale } from '@/lib/connectorSales';
 import {
+  missingTranslations,
+  describeMissingTranslations,
+  TRANSLATABLE_FIELD_LABEL,
+  type TranslatableField,
+} from '@/lib/printTranslations';
+
+type MissingTranslations = { en: TranslatableField[]; pl: TranslatableField[] };
+import {
   CONNECTOR_PAUSED_LABEL_DEFAULT,
   CONNECTOR_PAUSED_LABEL_MAX,
   CONNECTOR_PAUSED_NOTE_MAX,
 } from '@/lib/connectorSales';
 
-/// Вкладка «Товари» в адмінці Конектора: усе, що продається на сторінці /games («Поліграфія») —
+/// Вкладка «Товари» в розділі «Поліграфія» адмінки: усе, що продається на сторінці /games («Поліграфія») —
 /// гра «Конектор» першим рядком і товари каталогу (наліпки тощо) такими самими рядками.
 /// Адмін міняє назву, опис, ціну й фото товару, ховає його з сайту або зупиняє продаж зі своїм
 /// текстом; у гри — залишок, зупинку продажу і тексти замість кнопки «Замовити».
@@ -115,6 +123,30 @@ function toGameDraft(s: ConnectorSalesState): GameDraft {
 function gameTranslated(s: ConnectorSalesState, loc: 'en' | 'pl'): boolean {
   const t = s.texts[loc];
   return !!t.note || t.label.trim() !== CONNECTOR_PAUSED_LABEL_DEFAULT[loc];
+}
+
+/// Тексти паузи гри для `missingTranslations`: стандартні тексти (кнопка за замовчуванням) за переклад не рахуються.
+function gameMissing(d: GameDraft): MissingTranslations {
+  return missingTranslations({
+    pausedLabel: d.uk.label, pausedNote: d.uk.note,
+    pausedLabelEn: d.en.label, pausedNoteEn: d.en.note,
+    pausedLabelPl: d.pl.label, pausedNotePl: d.pl.note,
+  });
+}
+
+function MissingPill({ dark, missing }: { dark: boolean; missing: MissingTranslations }) {
+  const langs = (['en', 'pl'] as const).filter((l) => missing[l].length > 0);
+  if (langs.length === 0) return null;
+  return (
+    <span
+      title={describeMissingTranslations(missing)}
+      className={`px-2 py-0.5 rounded-md text-[11px] font-medium border whitespace-nowrap ${
+        dark ? 'bg-amber-500/10 text-amber-200 border-amber-400/25' : 'bg-amber-50 text-amber-800 border-amber-200'
+      }`}
+    >
+      без перекладу: {langs.map((l) => l.toUpperCase()).join(', ')}
+    </span>
+  );
 }
 
 type SalesResponse = { sales?: ConnectorSalesState; waiting?: number; backInStockQueued?: number; error?: string };
@@ -236,6 +268,7 @@ export default function ProductsTab({
           stock={sales.stock}
           waiting={gameWaiting ?? 0}
           pill={sales.paused ? 'paused' : 'open'}
+          missing={gameMissing(toGameDraft(sales))}
           onEdit={() => setOpenId(GAME_ID)}
         />
       )}
@@ -260,6 +293,7 @@ export default function ProductsTab({
             waiting={p.waiting}
             photos={p.images.length}
             pill={!p.active ? 'hidden' : p.paused ? 'paused' : 'open'}
+            missing={missingTranslations(p)}
             onEdit={() => setOpenId(p.id)}
           />
         ),
@@ -268,13 +302,17 @@ export default function ProductsTab({
       {products.length === 0 && openId !== 'new' && (
         <p className={`text-[12px] text-center py-2 ${muted}`}>Товарів каталогу ще немає — додайте перший кнопкою вище.</p>
       )}
+
+      <p className={`text-[11px] ${muted}`}>
+        Поки перекладу нема, на англійській і польській сторінках товар показується українською.
+      </p>
     </div>
   );
 }
 
 /// Рядок списку: мініатюра, назва, ціна · залишок, статус, «Редагувати». Один вигляд для гри й товару.
 function ItemRow({
-  theme, image, title, price, stock, waiting, photos, pill, onEdit,
+  theme, image, title, price, stock, waiting, photos, pill, missing, onEdit,
 }: {
   theme: Theme;
   image: string | null;
@@ -284,6 +322,7 @@ function ItemRow({
   waiting: number;
   photos?: number;
   pill: 'open' | 'paused' | 'hidden';
+  missing: MissingTranslations;
   onEdit: () => void;
 }) {
   const dark = theme === 'dark';
@@ -304,6 +343,7 @@ function ItemRow({
             {waiting > 0 && <span className={dark ? 'text-amber-300' : 'text-amber-700'}> · чекають: {waiting}</span>}
           </p>
         </div>
+        <MissingPill dark={dark} missing={missing} />
         <StatusPill dark={dark} state={pill} />
         <button type="button" onClick={onEdit} className={secondaryBtn}>
           Редагувати
@@ -338,10 +378,11 @@ function StatusPill({ dark, state }: { dark: boolean; state: 'open' | 'paused' |
 
 /// Згорнутий блок «Переклади (EN, PL)»; `filled` — перелік мов із заповненим перекладом.
 function Translations({
-  dark, filled, hint, children,
+  dark, filled, missing, hint, children,
 }: {
   dark: boolean;
   filled: string[];
+  missing: MissingTranslations;
   hint: string;
   children: React.ReactNode;
 }) {
@@ -355,6 +396,18 @@ function Translations({
       >
         <HiOutlineChevronRight className="text-sm transition-transform group-open:rotate-90" />
         Переклади (EN, PL)
+        {describeMissingTranslations(missing) !== '' && (
+          <span
+            className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
+              dark ? 'bg-amber-500/15 text-amber-200' : 'bg-amber-50 text-amber-800'
+            }`}
+          >
+            бракує: {(['en', 'pl'] as const)
+              .filter((l) => missing[l].length > 0)
+              .map((l) => `${l.toUpperCase()} — ${missing[l].map((f) => TRANSLATABLE_FIELD_LABEL[f]).join(', ')}`)
+              .join('; ')}
+          </span>
+        )}
         {filled.length > 0 && (
           <span
             className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
@@ -501,6 +554,7 @@ function GameEditor({
       <Translations
         dark={dark}
         filled={filled}
+        missing={gameMissing(draft)}
         hint="Порожньо — стандартний текст для цієї мови; пояснення без перекладу не показується"
       >
         <div className="grid gap-4 lg:grid-cols-2">
@@ -736,6 +790,7 @@ function ProductEditor({
       <Translations
         dark={dark}
         filled={filled}
+        missing={missingTranslations(d)}
         hint="Порожній переклад — на сайті показується український текст"
       >
         <div className="grid gap-4 lg:grid-cols-2">

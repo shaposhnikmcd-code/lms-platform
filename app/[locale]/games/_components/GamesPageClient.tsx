@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import type { PrintProductPublic } from '@/lib/printProducts';
@@ -11,7 +11,7 @@ import StockNotifyForm, { STOCK_FEW_MAX, type StockLabels } from '@/components/c
 
 /// Сторінка «Поліграфія» — вітрина розділу, а не сторінка одного товару:
 /// перший екран про розділ → рівні картки всіх товарів (що є в наявності — першими) →
-/// як доставляємо → докладно про кожен товар → смужка «Ваше замовлення» внизу екрана.
+/// як доставляємо → смужка «Ваше замовлення» внизу екрана.
 /// Гра «Конектор» у каталозі `PrintProduct` не лежить (ціна й зупинка продажу — свої
 /// налаштування), тут вона стає такою самою карткою, як і решта товарів.
 
@@ -120,6 +120,7 @@ interface Content {
   addToOrder: string;
   inOrder: string;
   more: string;
+  less: string;
   qtyLess: string;
   qtyMore: string;
   photoOpen: string;
@@ -180,6 +181,19 @@ const PerkIcon = [
   <svg key="card" aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#B8891F" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M3 10h18M7 15h4" /></svg>,
 ];
 
+/// Згортний блок: висота анімується через grid-rows (0fr → 1fr); згорнутий лишається в DOM, але inert.
+function DetailPanel({ open, anchor, children }: { open: boolean; anchor: string; children: React.ReactNode }) {
+  return (
+    <div id={`detail-${anchor}`} aria-hidden={!open} inert={!open}
+      className="grid scroll-mt-24 transition-[grid-template-rows] duration-300 ease-out motion-reduce:transition-none"
+      style={{ gridTemplateRows: open ? '1fr' : '0fr' }}>
+      <div className="min-h-0 overflow-hidden">
+        <div className="pt-8">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 function firstParagraph(text: string): string {
   return text.split(/\n\s*\n/)[0]?.trim() ?? '';
 }
@@ -192,6 +206,12 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
   const [activeImage, setActiveImage] = useState<Record<string, number>>({});
   /// Фото на весь екран (null — закрито).
   const [lightbox, setLightbox] = useState<{ images: string[]; index: number; alt: string } | null>(null);
+  /// Який докладний блок розгорнуто (один за раз); null — усі згорнуто.
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const openKeyRef = useRef<string | null>(null);
+  openKeyRef.current = openKey;
+  const scrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toggleRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const openPhoto = (images: string[], index: number, alt: string) => setLightbox({ images, index, alt });
   const zoomBadge = (
     <span aria-hidden="true" className="pointer-events-none absolute bottom-3 right-3 flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-[#1C3A2E] opacity-70 transition-opacity group-hover:opacity-100" style={{ boxShadow: '0 2px 8px rgba(28,58,46,0.18)' }}>
@@ -213,6 +233,48 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
   }));
   /// Порядок стабільний у будь-якому стані: гра перша, далі товари за sortOrder (так їх віддає сервер).
   const shelf = [connector, ...productItems];
+
+  const shelfRef = useRef<ShelfItem[]>([]);
+  shelfRef.current = shelf;
+
+  /// Розгортає докладний блок і прокручує так, щоб його верх став під шапкою сайту.
+  /// Якщо перед цим був розгорнутий інший блок — чекаємо, поки він згорнеться, бо верх зсувається.
+  const expand = useCallback((key: string, updateHash: boolean) => {
+    const it = shelfRef.current.find((x) => x.key === key);
+    if (!it) return;
+    const wasOpen = openKeyRef.current !== null;
+    setOpenKey(key);
+    if (updateHash) {
+      try { window.history.replaceState(null, '', `#${it.anchor}`); } catch { /* ignore */ }
+    }
+    if (scrollTimer.current) clearTimeout(scrollTimer.current);
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    scrollTimer.current = setTimeout(() => {
+      document.getElementById(`detail-${it.anchor}`)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    }, wasOpen && !reduce ? 340 : 40);
+  }, []);
+  const collapse = useCallback((refocusKey?: string) => {
+    setOpenKey(null);
+    try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch { /* ignore */ }
+    if (refocusKey) toggleRefs.current[refocusKey]?.focus();
+  }, []);
+  const toggle = (key: string) => (openKeyRef.current === key ? collapse(key) : expand(key, true));
+
+  /// Посилання ззовні: `#connector`, `#product-<slug>` або просто `<slug>` розгортають потрібний блок.
+  useEffect(() => {
+    const fromHash = () => {
+      const h = decodeURIComponent(window.location.hash.replace(/^#/, ''));
+      if (!h) return;
+      const hit = shelfRef.current.find((x) => x.anchor === h || x.anchor === `product-${h}`);
+      if (hit) expand(hit.key, false);
+    };
+    fromHash();
+    window.addEventListener('hashchange', fromHash);
+    return () => {
+      window.removeEventListener('hashchange', fromHash);
+      if (scrollTimer.current) clearTimeout(scrollTimer.current);
+    };
+  }, [expand]);
 
   /// Усе, що зараз можна замовити. Одна форма — одна посилка.
   const catalog: OrderCatalogItem[] = shelf.filter((it) => !it.unavailable).map((it) => ({ key: it.key, title: it.title, price: it.price, stock: it.stock }));
@@ -281,12 +343,13 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
 
   /// Кількість + «У замовлення»; коли товар уже в замовленні — лише кількість.
   const Buy = ({ item, dark = false, compact = false }: { item: ShelfItem; dark?: boolean; compact?: boolean }) => {
-    if (item.paused || item.stock === 0) {
+    /// Немає в наявності: напис уже на бейджі фото — біля ціни нічого (нижче форма «Повідомити»).
+    if (item.stock === 0 && !item.paused) return null;
+    if (item.paused) {
       return (
-        <span className="inline-block rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
-          data-sales-paused={item.paused ? 'true' : undefined} data-out-of-stock={item.paused ? undefined : 'true'}
+        <span className="inline-block rounded-full px-3.5 py-1.5 text-[13px] font-semibold" data-sales-paused="true"
           style={dark ? { border: '1px solid rgba(242,199,109,0.38)', color: '#E3D3A4' } : { background: '#F1ECE2', color: '#6B6455' }}>
-          {item.paused ? item.pausedLabel : c.stock.none}
+          {item.pausedLabel}
         </span>
       );
     }
@@ -317,15 +380,15 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
     );
   };
 
-  /// Другий рядок блоку покупки: форма «Повідомити» (немає в наявності) або пояснення до паузи.
-  const hasExtra = (item: ShelfItem) => (item.paused ? !!item.pausedNote : item.stock === 0);
-  const Extra = ({ item, dark = false }: { item: ShelfItem; dark?: boolean }) => {
-    if (item.paused) {
-      return item.pausedNote ? <p className="mt-3 text-sm leading-snug" style={{ color: dark ? '#B9C6BF' : '#47594F' }}>{item.pausedNote}</p> : null;
-    }
-    if (item.stock === 0) return <StockNotifyForm productKey={item.key} labels={c.stock} dark={dark} />;
-    return null;
-  };
+  /// Другий рядок блоку покупки: (пауза) пояснення адміна + форма «Повідомити, коли зʼявиться»
+  /// — і на паузі, і при залишку 0.
+  const hasExtra = (item: ShelfItem) => item.paused || item.stock === 0;
+  const Extra = ({ item, dark = false }: { item: ShelfItem; dark?: boolean }) => (
+    <>
+      {item.paused && item.pausedNote && <p className="mt-3 text-sm leading-snug" style={{ color: dark ? '#B9C6BF' : '#47594F' }}>{item.pausedNote}</p>}
+      <StockNotifyForm productKey={item.key} labels={c.stock} dark={dark} />
+    </>
+  );
   /// Блок покупки — однаковий у картці й у докладному блоці: ряд 1 «ціна · кнопка / статус»,
   /// ряд 2 на всю ширину (форма «Повідомити» чи пояснення).
   const BuyBlock = ({ item, size, dark = false, compact = false }: { item: ShelfItem; size: number; dark?: boolean; compact?: boolean }) => (
@@ -395,36 +458,29 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
                 {it.short && <p className="text-[14.5px] leading-snug text-[#47594F] line-clamp-2">{it.short}</p>}
                 <div className="mt-auto flex flex-col gap-2.5 pt-2">
                   {BuyBlock({ item: it, size: 34, compact: true })}
-                  <a href={`#${it.anchor}`} className="self-start text-[14px] font-semibold underline underline-offset-4 text-[#1C3A2E] hover:text-[#8A6A1F]">{c.more}</a>
+                  <button type="button" ref={(el) => { toggleRefs.current[it.key] = el; }} onClick={() => toggle(it.key)}
+                    aria-expanded={openKey === it.key} aria-controls={`detail-${it.anchor}`}
+                    className="self-start text-[14px] font-semibold underline underline-offset-4 text-[#1C3A2E] hover:text-[#8A6A1F]">{openKey === it.key ? c.less : c.more}</button>
                 </div>
               </div>
             </article>
           ))}
         </div>
-      </section>
 
-      {/* Як доставляємо */}
-      <section className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-8">
-        <ul className="grid gap-7 rounded-[22px] border border-[#E9E2D6] bg-white px-7 py-7 sm:px-9 md:grid-cols-3">
-          {c.perks.map((p, i) => (
-            <li key={p.title} className="flex items-start gap-4">
-              <span className="shrink-0">{PerkIcon[i % PerkIcon.length]}</span>
-              <span>
-                <span className="block text-base font-bold">{p.title}</span>
-                <span className="mt-1 block text-[14.5px] leading-relaxed text-[#47594F]">{p.text}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {/* Докладно про товари каталогу */}
-      {productItems.map((it) => {
-        const full = products.find((p) => p.id === it.key)!;
-        const active = Math.min(activeImage[it.key] ?? 0, Math.max(0, it.images.length - 1));
-        return (
-          <section key={it.key} id={it.anchor} className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-12 sm:pt-14 scroll-mt-24 flex flex-wrap items-center justify-start gap-x-14 gap-y-8">
-            <div className="min-w-0 max-w-full" style={{ flex: '0 0 auto', width: PHOTO_W }}>
+        {/* Докладні блоки: у DOM завжди (текст для пошуковиків), згорнуті — inert і висота 0 */}
+        {productItems.map((it) => {
+          const full = products.find((p) => p.id === it.key)!;
+          const active = Math.min(activeImage[it.key] ?? 0, Math.max(0, it.images.length - 1));
+          return (
+            <DetailPanel key={it.key} open={openKey === it.key} anchor={it.anchor}>
+              <div className="mb-3 flex justify-end">
+            <button type="button" onClick={() => collapse(it.key)} aria-label={c.less}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[#D8CFBF] bg-white px-4 text-[13px] font-semibold text-[#1C3A2E] hover:border-[#B8891F]">
+              {c.less}<span aria-hidden="true" className="text-lg leading-none">{'×'}</span>
+            </button>
+          </div>
+              <div className="flex flex-wrap items-center justify-start gap-x-14 gap-y-8">
+              <div className="min-w-0 max-w-full" style={{ flex: '0 0 auto', width: PHOTO_W }}>
               <button type="button" disabled={it.images.length === 0} onClick={() => openPhoto(it.images, active, it.title)}
                 className="group relative block cursor-pointer overflow-hidden rounded-[18px] disabled:cursor-default" style={{ aspectRatio: '4 / 5', width: '100%', background: '#EFE7DA' }} aria-label={`${it.title} — ${c.photoOpen}`}>
                 {it.images[active] && <Image src={it.images[active]} alt="" fill sizes="(max-width: 768px) 100vw, 560px" style={{ objectFit: 'cover' }} quality={85} />}
@@ -451,12 +507,17 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
                 {BuyBlock({ item: it, size: 40 })}
               </div>
             </div>
-          </section>
-        );
-      })}
-
-      {/* Докладно про гру */}
-      <section id="connector" className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-12 sm:pt-14 scroll-mt-24">
+              </div>
+            </DetailPanel>
+          );
+        })}
+        <DetailPanel open={openKey === CONNECTOR_KEY} anchor="connector">
+          <div className="mb-3 flex justify-end">
+            <button type="button" onClick={() => collapse(CONNECTOR_KEY)} aria-label={c.less}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[#D8CFBF] bg-white px-4 text-[13px] font-semibold text-[#1C3A2E] hover:border-[#B8891F]">
+              {c.less}<span aria-hidden="true" className="text-lg leading-none">{'×'}</span>
+            </button>
+          </div>
         <div className="flex flex-wrap items-center gap-x-12 gap-y-8 rounded-[26px] p-6 sm:p-9 lg:p-10" style={{ background: DEEP, color: '#FAF6F0' }}>
           <div className="flex-[1_1_440px] min-w-0">
             <h2 className="text-[clamp(32px,3.6vw,50px)] leading-none" style={{ fontFamily: SERIF }}>{c.gameTitle}</h2>
@@ -492,6 +553,22 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
             <footer className="mt-4 text-[12px] uppercase tracking-[0.16em]" style={{ color: '#B9C6BF' }}>{c.quoteAuthor}</footer>
           </blockquote>
         </div>
+        </DetailPanel>
+      </section>
+
+      {/* Як доставляємо */}
+      <section className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-8">
+        <ul className="grid gap-7 rounded-[22px] border border-[#E9E2D6] bg-white px-7 py-7 sm:px-9 md:grid-cols-3">
+          {c.perks.map((p, i) => (
+            <li key={p.title} className="flex items-start gap-4">
+              <span className="shrink-0">{PerkIcon[i % PerkIcon.length]}</span>
+              <span>
+                <span className="block text-base font-bold">{p.title}</span>
+                <span className="mt-1 block text-[14.5px] leading-relaxed text-[#47594F]">{p.text}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <p className="px-5 pb-16 pt-14 text-center text-[12px] uppercase tracking-[0.28em] text-[#5F6F67]">{c.comingSoon}</p>
