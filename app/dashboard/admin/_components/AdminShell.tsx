@@ -68,6 +68,7 @@ export function AdminShell({
   rightSlotAfter,
   maxWidth = 'max-w-6xl',
   rightInset = 0,
+  compact = false,
   children,
 }: {
   theme: Theme;
@@ -83,6 +84,8 @@ export function AdminShell({
   maxWidth?: string;
   /** Px inset від правого краю для кластера (rightSlot + ThemeToggle + rightSlotAfter). Default: 0. */
   rightInset?: number;
+  /** Вужча шапка: менші відступи й заголовок (для робочих сторінок із таблицями). Default: false. */
+  compact?: boolean;
   children: React.ReactNode;
 }) {
   const dark = theme === 'dark';
@@ -131,12 +134,12 @@ export function AdminShell({
         }}
       />
 
-      <div className={`relative ${maxWidth} mx-auto px-4 py-6 sm:px-6 sm:py-10`}>
-        <header className="flex items-end justify-between gap-3 sm:gap-4 mb-6 sm:mb-10 flex-wrap">
+      <div className={`relative ${maxWidth} mx-auto px-4 sm:px-6 ${compact ? 'py-4 sm:py-5' : 'py-6 sm:py-10'}`}>
+        <header className={`flex items-end justify-between gap-3 sm:gap-4 flex-wrap ${compact ? 'mb-3 sm:mb-4' : 'mb-6 sm:mb-10'}`}>
           <div className="min-w-0">
             {eyebrow && (
               <div
-                className={`inline-flex items-center gap-2 text-[10px] uppercase tracking-[0.24em] font-medium mb-3 ${
+                className={`inline-flex items-center gap-2 text-[10px] uppercase tracking-[0.24em] font-medium ${compact ? 'mb-1.5' : 'mb-3'} ${
                   dark ? 'text-amber-400/80' : 'text-amber-700'
                 }`}
               >
@@ -160,7 +163,7 @@ export function AdminShell({
                 </Link>
               )}
               <h1
-                className={`text-[24px] sm:text-[32px] font-semibold tracking-tight leading-none ${
+                className={`font-semibold tracking-tight leading-none ${compact ? 'text-[22px] sm:text-[26px]' : 'text-[24px] sm:text-[32px]'} ${
                   dark ? 'text-white' : 'text-stone-900'
                 }`}
               >
@@ -168,7 +171,7 @@ export function AdminShell({
               </h1>
             </div>
             {subtitle && (
-              <p className={`text-[13px] mt-2.5 ${dark ? 'text-slate-400' : 'text-stone-500'}`}>{subtitle}</p>
+              <p className={`text-[13px] ${compact ? 'mt-1.5' : 'mt-2.5'} ${dark ? 'text-slate-400' : 'text-stone-500'}`}>{subtitle}</p>
             )}
           </div>
 

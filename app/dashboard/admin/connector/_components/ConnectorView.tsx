@@ -3,11 +3,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
-  HiOutlineCubeTransparent,
-  HiOutlineCheckCircle,
-  HiOutlineClock,
-  HiOutlineExclamationTriangle,
-  HiOutlineBanknotes,
   HiOutlineChevronLeft,
   HiOutlineChevronRight,
   HiOutlineArrowTopRightOnSquare,
@@ -20,7 +15,6 @@ import { useAdminTheme, type Theme, type Tone } from '../../_components/adminThe
 import { AdminShell, AdminPanel } from '../../_components/AdminShell';
 import SourceBadge, { type SaleSource } from '../../_components/SourceBadge';
 import ManagersTab from './ManagersTab';
-import SalesPanel from './SalesPanel';
 import ProductsTab from './ProductsTab';
 import type { ConnectorSalesState } from '@/lib/connectorSales';
 
@@ -92,16 +86,23 @@ const PAYMENT_STATUS_OPTIONS: { value: 'ALL' | PaymentStatus; label: string }[] 
 export default function ConnectorView({
   rows,
   summary,
-  sales,
+  sales: initialSales,
+  gamePrice,
 }: {
   rows: Row[];
   summary: SummaryData;
   sales: ConnectorSalesState;
+  /// Актуальна ціна гри (CategoryPromoOverride «connector» або дефолт) — лише для показу.
+  gamePrice: number;
 }) {
   const { theme, setTheme } = useAdminTheme();
   const dark = theme === 'dark';
 
   const [view, setView] = useState<'orders' | 'managers' | 'products'>('orders');
+  /// Стан продажу гри живе тут, щоб нагадування над таблицею й редагування гри на «Товарах» бачили одне й те саме.
+  const [sales, setSales] = useState<ConnectorSalesState>(initialSales);
+  /// «Змінити» у нагадуванні відкриває редагування гри на вкладці «Товари».
+  const [openGameEditor, setOpenGameEditor] = useState(false);
   const [orderStatus, setOrderStatus] = useState<'ALL' | OrderStatus>('ALL');
   const [paymentStatus, setPaymentStatus] = useState<'ALL' | PaymentStatus>('ALL');
   const [search, setSearch] = useState('');
@@ -136,10 +137,11 @@ export default function ConnectorView({
     <AdminShell
       theme={theme}
       setTheme={setTheme}
-      eyebrow="Admin · Connector"
+      eyebrow=""
       title="Конектор"
-      subtitle="Замовлення гри «Конектор» — статистика, історія, фільтри"
+      subtitle="Замовлення гри й товарів поліграфії — статистика, історія, фільтри"
       maxWidth="max-w-7xl"
+      compact
       rightSlot={
         <Link
           href="/dashboard/manager"
@@ -155,25 +157,25 @@ export default function ConnectorView({
       }
     >
       {/* Tabs */}
-      <div className="mb-5 flex items-center gap-1.5">
+      <div className="mb-3 flex items-center gap-1.5">
         <TabButton
           theme={theme}
           active={view === 'orders'}
-          onClick={() => setView('orders')}
+          onClick={() => { setOpenGameEditor(false); setView('orders'); }}
           icon={<HiOutlineQueueList className="text-base" />}
           label="Замовлення"
         />
         <TabButton
           theme={theme}
           active={view === 'managers'}
-          onClick={() => setView('managers')}
+          onClick={() => { setOpenGameEditor(false); setView('managers'); }}
           icon={<HiOutlineUserGroup className="text-base" />}
           label="Менеджери"
         />
         <TabButton
           theme={theme}
           active={view === 'products'}
-          onClick={() => setView('products')}
+          onClick={() => { setOpenGameEditor(false); setView('products'); }}
           icon={<HiOutlineSquares2X2 className="text-base" />}
           label="Товари"
         />
@@ -182,12 +184,12 @@ export default function ConnectorView({
       {view === 'managers' ? (
         <ManagersTab theme={theme} />
       ) : view === 'products' ? (
-        <ProductsTab theme={theme} />
+        <ProductsTab theme={theme} sales={sales} onSalesChange={setSales} gamePrice={gamePrice} openGame={openGameEditor} />
       ) : (
-        <>
-        <SalesPanel theme={theme} initial={sales} />
         <OrdersView
           theme={theme}
+          sales={sales}
+          onEditGame={() => { setOpenGameEditor(true); setView('products'); }}
           rows={rows}
           summary={summary}
           orderStatus={orderStatus}
@@ -205,7 +207,6 @@ export default function ConnectorView({
           totalPages={totalPages}
           pageStart={pageStart}
         />
-        </>
       )}
     </AdminShell>
   );
@@ -247,6 +248,8 @@ function TabButton({
 
 interface OrdersViewProps {
   theme: Theme;
+  sales: ConnectorSalesState;
+  onEditGame: () => void;
   rows: Row[];
   summary: SummaryData;
   orderStatus: 'ALL' | OrderStatus;
@@ -267,6 +270,8 @@ interface OrdersViewProps {
 
 function OrdersView({
   theme,
+  sales,
+  onEditGame,
   rows,
   summary,
   orderStatus,
@@ -285,65 +290,81 @@ function OrdersView({
   pageStart,
 }: OrdersViewProps) {
   const dark = theme === 'dark';
+  // Лічильники в кнопках: статуси — з summary (точні по всій базі); оплата — з рядків на клієнті,
+  // лише коли завантажено всі замовлення (інакше лічильник збрехав би).
+  const orderOptions = ORDER_STATUS_OPTIONS.map((o) => ({
+    ...o,
+    count: o.value === 'ALL' ? summary.total : summary.statusCounts[o.value],
+  }));
+  const allLoaded = rows.length >= summary.total;
+  const paymentOptions = PAYMENT_STATUS_OPTIONS.map((o) => ({
+    ...o,
+    count: !allLoaded ? undefined : o.value === 'ALL' ? rows.length : rows.filter((r) => r.paymentStatus === o.value).length,
+  }));
   return (
     <>
-      {/* KPI strip */}
+      {(sales.paused || sales.stock === 0) && (
+        <div
+          className={`mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-1.5 text-[12px] ${
+            dark ? 'bg-rose-500/10 border-rose-500/25 text-rose-200' : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <span className="font-medium">
+            {[sales.paused ? 'Продаж гри зупинено' : null, sales.stock === 0 ? 'Гра: немає в наявності' : null]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+          <button
+            type="button"
+            onClick={onEditGame}
+            className={`underline underline-offset-2 font-semibold ${dark ? 'hover:text-white' : 'hover:text-rose-950'}`}
+          >
+            Змінити
+          </button>
+        </div>
+      )}
+
+      {/* KPI: одна вузька смужка */}
       <div
-        className={`mb-5 rounded-2xl grid grid-cols-2 lg:grid-cols-5 overflow-hidden backdrop-blur-sm border divide-y lg:divide-y-0 lg:divide-x ${
+        className={`mb-3 rounded-xl grid grid-cols-2 lg:grid-cols-5 overflow-hidden backdrop-blur-sm border divide-y lg:divide-y-0 lg:divide-x ${
           dark
             ? 'bg-white/[0.03] border-white/[0.06] divide-white/[0.06]'
             : 'bg-white/55 border-stone-300/50 divide-stone-300/40 shadow-[0_1px_2px_rgba(68,64,60,0.04)]'
         }`}
       >
-        <Kpi theme={theme} icon={HiOutlineCubeTransparent} label="Всього замовлень" value={summary.total.toLocaleString()} />
-        <Kpi theme={theme} icon={HiOutlineCheckCircle} label="Оплачено" value={summary.paidCount.toLocaleString()} tone="success" />
+        <Kpi theme={theme} label="Всього замовлень" value={summary.total.toLocaleString('uk-UA')} />
+        <Kpi theme={theme} label="Оплачено" value={summary.paidCount.toLocaleString('uk-UA')} tone="success" />
         <Kpi
           theme={theme}
-          icon={HiOutlineClock}
           label="Очікують оплати"
-          value={summary.pendingPayment.toLocaleString()}
+          value={summary.pendingPayment.toLocaleString('uk-UA')}
           tone={summary.pendingPayment > 0 ? 'warning' : 'neutral'}
         />
         <Kpi
           theme={theme}
-          icon={HiOutlineExclamationTriangle}
           label="Очікують менеджера"
-          value={summary.awaitingManager.toLocaleString()}
+          value={summary.awaitingManager.toLocaleString('uk-UA')}
           tone={summary.awaitingManager > 0 ? 'warning' : 'neutral'}
         />
         {/* Сума `ConnectorOrder.amount` по оплачених = гроші, які реально пройшли онлайн.
             Доставка в `amount` не входить (оплачується при отриманні), тож дохід чистий. */}
-        <Kpi theme={theme} icon={HiOutlineBanknotes} label="Дохід (онлайн)" value={`${summary.revenueTotal.toLocaleString()} ₴`} tone="success" />
+        <Kpi theme={theme} label="Дохід (онлайн)" value={`${summary.revenueTotal.toLocaleString('uk-UA')} ₴`} tone="success" />
       </div>
 
-      {/* Status row */}
-      <AdminPanel theme={theme} padding="px-4 py-3" className="mb-5">
+      {/* Фільтри + пошук: один рядок */}
+      <AdminPanel theme={theme} padding="px-3 py-2" className="mb-3">
         <div className="flex items-center gap-x-4 gap-y-2 flex-wrap">
-          <span className={`text-[10px] uppercase tracking-[0.18em] font-medium ${dark ? 'text-slate-600' : 'text-stone-500'}`}>
-            Статуси
-          </span>
-          <StatusLabel theme={theme} label="Нові" value={summary.statusCounts.NEW} dot="sky" />
-          <StatusLabel theme={theme} label="В обробці" value={summary.statusCounts.PROCESSING} dot="amber" />
-          <StatusLabel theme={theme} label="Відправлено" value={summary.statusCounts.SHIPPED} dot="indigo" />
-          <StatusLabel theme={theme} label="Доставлено" value={summary.statusCounts.DELIVERED} dot="emerald" />
-          <StatusLabel theme={theme} label="Скасовано" value={summary.statusCounts.CANCELLED} dot="rose" muted />
-        </div>
-      </AdminPanel>
-
-      {/* Filters */}
-      <AdminPanel theme={theme} padding="p-4" className="mb-5">
-        <div className="flex items-center gap-3 flex-wrap">
           <FilterGroup
             theme={theme}
             label="Статус"
-            options={ORDER_STATUS_OPTIONS}
+            options={orderOptions}
             value={orderStatus}
             onChange={(v) => setOrderStatus(v as 'ALL' | OrderStatus)}
           />
           <FilterGroup
             theme={theme}
             label="Оплата"
-            options={PAYMENT_STATUS_OPTIONS}
+            options={paymentOptions}
             value={paymentStatus}
             onChange={(v) => setPaymentStatus(v as 'ALL' | PaymentStatus)}
           />
@@ -352,7 +373,7 @@ function OrdersView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Пошук: ім'я, email, телефон, місто, № замовлення"
-            className={`ml-auto flex-1 min-w-[260px] max-w-[420px] px-3 py-1.5 rounded-lg border text-[12px] outline-none transition-colors ${
+            className={`ml-auto flex-1 min-w-[220px] max-w-[380px] px-3 py-1.5 rounded-lg border text-[12px] outline-none transition-colors ${
               dark
                 ? 'bg-white/[0.04] border-white/[0.08] text-slate-200 placeholder:text-slate-600 focus:border-amber-400/40'
                 : 'bg-white/80 border-stone-300/60 text-stone-800 placeholder:text-stone-400 focus:border-amber-600/50'
@@ -419,10 +440,10 @@ function RowBlock({ r, theme }: { r: Row; theme: Theme }) {
         <span className="tabular-nums whitespace-nowrap">{dateStr}</span>
       </Td>
       <Td theme={theme}>
-        <div className="flex items-center gap-2">
-          <SourceBadge source={r.saleSource} />
-          <div className="flex flex-col leading-tight">
-            <span className={`font-medium ${dark ? 'text-slate-100' : 'text-stone-900'}`}>{r.fullName}</span>
+        <div className="flex max-w-[240px] items-center gap-2">
+          <span className="shrink-0"><SourceBadge source={r.saleSource} /></span>
+          <div className="flex min-w-0 flex-col leading-tight">
+            <span title={r.fullName} className={`truncate font-medium ${dark ? 'text-slate-100' : 'text-stone-900'}`}>{r.fullName}</span>
             {r.itemsBadge && (
               <span
                 data-order-items-badge
@@ -433,7 +454,7 @@ function RowBlock({ r, theme }: { r: Row; theme: Theme }) {
                 🛍 {r.itemsBadge}
               </span>
             )}
-            <span className={`text-[11px] ${dark ? 'text-slate-500' : 'text-stone-500'}`}>{r.email}</span>
+            <span title={r.email} className={`truncate text-[11px] ${dark ? 'text-slate-500' : 'text-stone-500'}`}>{r.email}</span>
           </div>
         </div>
       </Td>
@@ -471,7 +492,7 @@ function RowBlock({ r, theme }: { r: Row; theme: Theme }) {
       </Td>
       <Td theme={theme} align="right">
         <span className={`tabular-nums font-medium ${r.isNonStandard ? (dark ? 'text-rose-300' : 'text-rose-700') : ''}`}>
-          {r.amount.toLocaleString()} ₴
+          {r.amount.toLocaleString('uk-UA')} ₴
         </span>
         {r.isNonStandard && (
           <div className={`text-[10px] mt-0.5 ${dark ? 'text-rose-400/70' : 'text-rose-600/80'}`}>
@@ -481,9 +502,9 @@ function RowBlock({ r, theme }: { r: Row; theme: Theme }) {
         {/* Доставка онлайн не оплачується — показуємо орієнтир НП і фактичну суму,
             яку менеджер вніс руками, окремим рядком під сумою оплати. */}
         <div className={`text-[10px] mt-0.5 whitespace-nowrap ${dark ? 'text-slate-500' : 'text-stone-500'}`}>
-          {`доставка (орієнт.): ${r.shippingCost ? `${r.shippingCost.toLocaleString()} ₴` : '—'}`}
+          {`доставка (орієнт.): ${r.shippingCost ? `${r.shippingCost.toLocaleString('uk-UA')} ₴` : '—'}`}
           {' · '}
-          {`факт.: ${r.actualShippingCost != null ? `${r.actualShippingCost.toLocaleString()} ₴` : 'при отриманні'}`}
+          {`факт.: ${r.actualShippingCost != null ? `${r.actualShippingCost.toLocaleString('uk-UA')} ₴` : 'при отриманні'}`}
         </div>
       </Td>
       <Td theme={theme} align="center">
@@ -554,7 +575,7 @@ function Th({ children, theme, align = 'left' }: { children: React.ReactNode; th
   const dark = theme === 'dark';
   return (
     <th
-      className={`px-4 py-3 text-[10px] uppercase tracking-[0.18em] font-medium ${
+      className={`px-4 py-2 text-[10px] uppercase tracking-[0.18em] font-medium ${
         dark ? 'text-slate-500' : 'text-stone-500'
       } text-${align}`}
     >
@@ -565,7 +586,7 @@ function Th({ children, theme, align = 'left' }: { children: React.ReactNode; th
 
 function Td({ children, theme, align = 'left' }: { children: React.ReactNode; theme: Theme; align?: 'left' | 'right' | 'center' }) {
   const dark = theme === 'dark';
-  return <td className={`px-4 py-3 align-middle ${dark ? 'text-slate-300' : 'text-stone-700'} text-${align}`}>{children}</td>;
+  return <td className={`px-4 py-2 align-middle ${dark ? 'text-slate-300' : 'text-stone-700'} text-${align}`}>{children}</td>;
 }
 
 function FilterGroup({
@@ -577,7 +598,7 @@ function FilterGroup({
 }: {
   theme: Theme;
   label: string;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; count?: number }[];
   value: string;
   onChange: (v: string) => void;
 }) {
@@ -606,6 +627,11 @@ function FilterGroup({
               }`}
             >
               {opt.label}
+              {opt.count !== undefined && (
+                <span className={`ml-1 tabular-nums font-normal ${active ? 'opacity-60' : dark ? 'text-slate-600' : 'text-stone-400'}`}>
+                  {opt.count}
+                </span>
+              )}
             </button>
           );
         })}
@@ -614,48 +640,14 @@ function FilterGroup({
   );
 }
 
-const DOT_COLORS: Record<string, { dark: string; light: string }> = {
-  sky: { dark: 'bg-sky-400', light: 'bg-sky-600' },
-  amber: { dark: 'bg-amber-400', light: 'bg-amber-600' },
-  indigo: { dark: 'bg-indigo-400', light: 'bg-indigo-600' },
-  emerald: { dark: 'bg-emerald-400', light: 'bg-emerald-600' },
-  rose: { dark: 'bg-rose-400', light: 'bg-rose-600' },
-};
-
-function StatusLabel({
-  label,
-  value,
-  dot,
-  muted = false,
-  theme,
-}: {
-  label: string;
-  value: number;
-  dot: keyof typeof DOT_COLORS;
-  muted?: boolean;
-  theme: Theme;
-}) {
-  const dark = theme === 'dark';
-  const dotClass = dark ? DOT_COLORS[dot].dark : DOT_COLORS[dot].light;
-  return (
-    <span className={`inline-flex items-center gap-1.5 text-[11px] tabular-nums ${muted ? 'opacity-60' : ''}`}>
-      <span className={`w-1 h-1 rounded-full ${dotClass}`} />
-      <span className={dark ? 'text-slate-500' : 'text-stone-500'}>{label}</span>
-      <span className={`font-semibold ${dark ? 'text-slate-200' : 'text-stone-800'}`}>{value}</span>
-    </span>
-  );
-}
-
 function Kpi({
   label,
   value,
-  icon: Icon,
   tone = 'neutral',
   theme,
 }: {
   label: string;
   value: string;
-  icon: React.ComponentType<{ className?: string }>;
   tone?: Tone;
   theme: Theme;
 }) {
@@ -667,14 +659,13 @@ function Kpi({
     danger: { dark: 'text-rose-300', light: 'text-rose-700' },
   };
   return (
-    <div className="px-5 py-5">
-      <div className={`flex items-center gap-2 text-[10px] uppercase tracking-[0.18em] font-medium mb-2 ${dark ? 'text-slate-500' : 'text-stone-500'}`}>
-        <Icon className="text-sm" />
+    <div className="px-4 py-2.5 flex items-baseline justify-between gap-3">
+      <span className={`text-[10px] uppercase tracking-[0.14em] font-medium ${dark ? 'text-slate-500' : 'text-stone-500'}`}>
         {label}
-      </div>
-      <div className={`text-[22px] font-semibold tabular-nums leading-none ${dark ? toneColor[tone].dark : toneColor[tone].light}`}>
+      </span>
+      <span className={`text-[17px] font-semibold tabular-nums leading-none whitespace-nowrap ${dark ? toneColor[tone].dark : toneColor[tone].light}`}>
         {value}
-      </div>
+      </span>
     </div>
   );
 }

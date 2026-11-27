@@ -1,5 +1,5 @@
 import { Link } from '@/i18n/navigation';
-import { resolvePaymentByOrderRef } from '@/lib/paymentStatus';
+import { resolvePaymentByOrderRef, getConnectorOrderSummary } from '@/lib/paymentStatus';
 
 const SENDPULSE_LOGIN_URL = 'https://uimp-edu.sendpulse.online/courses/auth/login';
 
@@ -64,6 +64,16 @@ export default async function ThankYouPage({ searchParams }: Props) {
     }
   }
 
+  // Склад замовлення «Поліграфії»: лише назви й кількості, без персональних даних.
+  let orderSummary: string | null = null;
+  if (isConnector && orderRef) {
+    try {
+      orderSummary = await getConnectorOrderSummary(orderRef);
+    } catch {
+      orderSummary = null;
+    }
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center px-4 py-12">
       <div className="bg-white rounded-2xl shadow-lg p-10 max-w-xl w-full text-center">
@@ -78,15 +88,15 @@ export default async function ThankYouPage({ searchParams }: Props) {
           </svg>
         </div>
 
-        <h1 className="text-3xl font-bold text-[#1C3A2E] mb-4">Дякуємо за покупку!</h1>
+        <h1 className="text-3xl font-bold text-[#1C3A2E] mb-4">{isConnector ? 'Дякуємо за замовлення!' : 'Дякуємо за покупку!'}</h1>
 
         {isConnector ? (
           <>
-            <p className="text-gray-700 mb-3">Дякуємо за замовлення гри «Конектор».</p>
+            {orderSummary && <p className="text-gray-800 font-semibold mb-3">Ваше замовлення: {orderSummary}</p>}
             <p className="text-gray-600 mb-3">
-              {"Ми зв'яжемося з вами найближчим часом для підтвердження доставки."}
+              Підтвердження ми надіслали на вашу пошту. Номер накладної надішлемо окремим листом, щойно відправимо замовлення.
             </p>
-            {/* Онлайн оплачена тільки гра — доставка йде післяплатою за тарифом перевізника. */}
+            {/* Онлайн оплачені лише товари — доставка йде післяплатою за тарифом перевізника. */}
             <p className="text-gray-500 text-sm mb-8">
               Вартість доставки оплачується при отриманні за тарифами перевізника.
             </p>

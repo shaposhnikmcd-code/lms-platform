@@ -7,6 +7,7 @@
 /// pages must verify against our own DB rather than trust the redirect alone.
 
 import prisma from '@/lib/prisma';
+import { describeOrderItems } from '@/lib/printOrderItems';
 
 export type PaymentResolution = 'PAID' | 'PENDING' | 'FAILED' | 'NOT_FOUND';
 
@@ -46,4 +47,17 @@ export async function resolvePaymentByOrderRef(orderRef: string): Promise<{
   if (p.status === 'PAID') return { resolution: 'PAID', kind };
   if (p.status === 'FAILED') return { resolution: 'FAILED', kind };
   return { resolution: 'PENDING', kind };
+}
+
+/// Склад оплаченого замовлення «Поліграфії» для сторінок подяки: лише назви й кількості
+/// («3D стікери «НЕодин» × 1»). Жодних персональних даних (імʼя, телефон, пошта, адреса)
+/// звідси не повертається. Не-Конекторний orderRef чи замовлення не знайдено — null.
+export async function getConnectorOrderSummary(orderRef: string): Promise<string | null> {
+  if (inferKindFromOrderRef(orderRef) !== 'connector') return null;
+  const order = await prisma.connectorOrder.findUnique({
+    where: { orderReference: orderRef },
+    select: { items: { select: { productId: true, title: true, quantity: true } } },
+  });
+  if (!order) return null;
+  return describeOrderItems(order.items);
 }

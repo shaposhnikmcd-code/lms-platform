@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 /// Перегляд фото на весь екран: гортання (стрілки, ←/→, свайп), збільшення (клік, подвійний тап,
-/// pinch) з перетягуванням, закриття (хрестик, Esc, клік по тлу). Без залежностей.
+/// pinch, коліщатко миші / трекпад-pinch у точку під курсором) з перетягуванням, закриття (хрестик, Esc, клік по тлу). Без залежностей.
 
 export interface PhotoLightboxLabels {
   dialog: string;
@@ -127,6 +127,36 @@ export default function PhotoLightbox({ images, startIndex = 0, alt, labels, onC
     return () => document.removeEventListener('keydown', onKey);
   }, [go, onClose]);
 
+  // Коліщатко / трекпад-pinch (wheel + ctrlKey): плавне збільшення ×1…×4 у точку під курсором.
+  // Слухач не пасивний — інакше preventDefault не зупинить прокрутку сторінки під вікном.
+  useEffect(() => {
+    const el = dialogRef.current;
+    if (!mounted || !el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const img = imgRef.current;
+      if (!img) return;
+      const { scale: s, pan: p } = live.current;
+      let dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+      dy = clamp(dy, -120, 120);
+      const k = e.ctrlKey ? 0.012 : 0.0018;
+      const next = clamp(s * Math.exp(-dy * k), 1, MAX_SCALE);
+      if (next === s) return;
+      if (next < 1.02) { resetZoom(); return; }
+      // Центр фото без transform = центр сцени (фото центроване); так не залежимо від анімації.
+      const r = (img.parentElement ?? img).getBoundingClientRect();
+      const dx0 = e.clientX - (r.left + r.width / 2 + p.x);
+      const dy0 = e.clientY - (r.top + r.height / 2 + p.y);
+      const ratio = 1 - next / s;
+      const np = clampPan({ x: p.x + dx0 * ratio, y: p.y + dy0 * ratio }, next);
+      live.current = { scale: next, pan: np };
+      setScale(next);
+      setPan(np);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [mounted, clampPan, resetZoom]);
+
   const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 
   const onPointerDown = (e: React.PointerEvent<HTMLImageElement>) => {
@@ -237,7 +267,7 @@ export default function PhotoLightbox({ images, startIndex = 0, alt, labels, onC
 
       {/* Сцена: клік по тлу закриває, по фото — збільшує */}
       <div
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-2 sm:px-16"
+        className={`absolute inset-0 flex items-center justify-center overflow-hidden px-2 pt-[60px] sm:px-16 ${count > 1 ? 'pb-[60px] sm:pb-[108px]' : 'pb-[60px]'}`}
         onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -272,7 +302,7 @@ export default function PhotoLightbox({ images, startIndex = 0, alt, labels, onC
 
       {/* Мініатюри — лише на десктопі */}
       {count > 1 && (
-        <div className="relative z-10 hidden justify-center gap-2.5 px-6 pb-4 pt-2 sm:flex">
+        <div className="absolute inset-x-0 bottom-0 z-10 hidden justify-center gap-2.5 px-6 pb-4 pt-2 sm:flex">
           {images.map((src, i) => (
             <button
               key={src}

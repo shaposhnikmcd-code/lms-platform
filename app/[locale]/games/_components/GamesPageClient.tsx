@@ -26,6 +26,8 @@ const OrderForm = dynamic(() => import('@/components/connector/OrderForm'), {
 
 const CONNECTOR_KEY = 'connector';
 const CONNECTOR_IMAGE = '/Connector game.jpg';
+/// Фото докладного блоку: висота не більша за min(500px, 58vh) при пропорції 4:5.
+const PHOTO_W = 'min(100%, calc(min(500px, 58vh) * 0.8))';
 const GREEN = '#1C3A2E';
 const DEEP = '#142B22';
 const GOLD = '#D4A843';
@@ -209,8 +211,8 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
     price: p.price, oldPrice: null, images: p.images, paused: p.paused, pausedLabel: p.pausedLabel, pausedNote: p.pausedNote,
     stock: p.stock, unavailable: p.paused || p.stock === 0,
   }));
-  /// Що можна замовити зараз — першим; товар без продажу чи без залишку не займає головне місце.
-  const shelf = [connector, ...productItems].sort((a, b) => Number(a.unavailable) - Number(b.unavailable));
+  /// Порядок стабільний у будь-якому стані: гра перша, далі товари за sortOrder (так їх віддає сервер).
+  const shelf = [connector, ...productItems];
 
   /// Усе, що зараз можна замовити. Одна форма — одна посилка.
   const catalog: OrderCatalogItem[] = shelf.filter((it) => !it.unavailable).map((it) => ({ key: it.key, title: it.title, price: it.price, stock: it.stock }));
@@ -251,6 +253,21 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
     });
   const cartCount = catalog.reduce((s, it) => s + (cart[it.key] ?? 0), 0);
   const money = (n: number | string) => (typeof n === 'number' ? n.toLocaleString('uk-UA') : n);
+  /// Бейдж наявності на фото — однаковий для гри й товарів: пауза — без бейджа (текст адміна біля ціни);
+  /// 0 — «Немає в наявності»; 1–5 — «Лишилось N» (amber); решта — «Є в наявності».
+  const stockBadge = (it: ShelfItem) => {
+    if (it.paused) return null;
+    const few = it.stock !== null && it.stock >= 1 && it.stock <= STOCK_FEW_MAX;
+    const text = it.stock === 0 ? c.stock.none : few ? c.stock.few.replace('{n}', String(it.stock)) : c.inStock;
+    const dot = it.stock === 0 || few ? '#B8891F' : '#1F7A4D';
+    return (
+      <span data-stock-few={few ? 'true' : undefined} className="absolute left-3 top-3 flex items-center gap-2 rounded-full bg-white px-3 py-1 text-[12px] font-bold"
+        style={few ? { color: '#8A6A1F', background: '#FBF1D6' } : { color: '#1C3A2E' }}>
+        <span className="inline-block h-2 w-2 rounded-full" style={{ background: dot }} />
+        {text}
+      </span>
+    );
+  };
   const [titleBefore, titleEm, titleAfter] = c.heroTitle.split(/<em>|<\/em>/);
   const heroPhotos = [connector, ...productItems].filter((it) => it.images.length > 0).slice(0, 2);
 
@@ -259,38 +276,18 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
       {item.oldPrice && <s className="mr-2 text-base" style={{ color: dark ? '#8FA097' : '#8A8272' }}>{item.oldPrice}</s>}
       <span className="tabular-nums" style={{ fontFamily: SERIF, fontSize: size, lineHeight: 1 }}>{money(item.price)}</span>
       <span className="ml-1.5 text-base font-semibold" style={{ color: dark ? '#B9C6BF' : '#5F6F67' }}>{currency}</span>
-      {!item.unavailable && item.stock !== null && item.stock >= 1 && item.stock <= STOCK_FEW_MAX && (
-        <span data-stock-few="true" className="ml-3 inline-block rounded-full px-3 py-1 align-middle text-[12.5px] font-bold"
-          style={dark ? { background: 'rgba(212,168,67,0.16)', color: GOLD_SOFT } : { background: 'rgba(212,168,67,0.16)', color: '#8A6A1F' }}>
-          {c.stock.few.replace('{n}', String(item.stock))}
-        </span>
-      )}
     </span>
   );
 
   /// Кількість + «У замовлення»; коли товар уже в замовленні — лише кількість.
-  const Buy = ({ item, dark = false }: { item: ShelfItem; dark?: boolean }) => {
-    if (item.paused) {
+  const Buy = ({ item, dark = false, compact = false }: { item: ShelfItem; dark?: boolean; compact?: boolean }) => {
+    if (item.paused || item.stock === 0) {
       return (
-        <div className="text-right">
-          <span className="inline-block rounded-xl px-4 py-3 text-[14.5px] font-semibold" data-sales-paused="true"
-            style={dark ? { border: '1px solid rgba(242,199,109,0.5)', color: GOLD_SOFT } : { background: '#F4EEE3', color: GREEN }}>
-            {item.pausedLabel}
-          </span>
-          {item.pausedNote && <p className="mt-2 text-sm" style={{ color: dark ? '#B9C6BF' : '#47594F' }}>{item.pausedNote}</p>}
-        </div>
-      );
-    }
-    if (item.stock === 0) {
-      return (
-        <div className="flex flex-col items-end" data-out-of-stock="true">
-          <button type="button" disabled aria-disabled="true"
-            className="inline-block cursor-default rounded-xl px-4 py-3 text-[14.5px] font-semibold"
-            style={dark ? { border: '1px solid rgba(242,199,109,0.5)', color: GOLD_SOFT } : { background: '#F4EEE3', color: GREEN }}>
-            {c.stock.none}
-          </button>
-          <StockNotifyForm productKey={item.key} labels={c.stock} dark={dark} />
-        </div>
+        <span className="inline-block rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
+          data-sales-paused={item.paused ? 'true' : undefined} data-out-of-stock={item.paused ? undefined : 'true'}
+          style={dark ? { border: '1px solid rgba(242,199,109,0.38)', color: '#E3D3A4' } : { background: '#F1ECE2', color: '#6B6455' }}>
+          {item.paused ? item.pausedLabel : c.stock.none}
+        </span>
       );
     }
     const qty = cart[item.key] ?? 0;
@@ -299,7 +296,7 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
     if (qty === 0) {
       return (
         <button type="button" onClick={() => changeQty(item.key, 1)}
-          className="min-h-[48px] px-6 rounded-xl text-base font-bold transition-transform hover:-translate-y-0.5"
+          className={`${compact ? 'min-h-[44px] px-5 text-[15px]' : 'min-h-[48px] px-6 text-base'} rounded-xl font-bold transition-transform hover:-translate-y-0.5`}
           style={dark ? { background: GOLD, color: DEEP } : { background: GREEN, color: '#FFFFFF' }}>
           {c.addToOrder}
         </button>
@@ -308,17 +305,39 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
     return (
       <div className="flex flex-col items-end gap-1.5">
         <div className="flex items-center gap-3">
-          <span className="text-sm font-semibold" style={{ color: dark ? GOLD_SOFT : '#8A6A1F' }}>{c.inOrder.replace('{n}', String(qty))}</span>
+          <span className={compact ? 'sr-only' : 'text-sm font-semibold'} style={{ color: dark ? GOLD_SOFT : '#8A6A1F' }}>{c.inOrder.replace('{n}', String(qty))}</span>
           <div className="flex items-center overflow-hidden rounded-xl bg-white" style={{ border: '1px solid #D8CFBF' }}>
-            <button type="button" aria-label={c.qtyLess} onClick={() => changeQty(item.key, -1)} className="h-12 w-11 text-xl text-[#1C3A2E] hover:bg-[#F4EEE3]">−</button>
+            <button type="button" aria-label={c.qtyLess} onClick={() => changeQty(item.key, -1)} className="h-11 w-10 text-xl text-[#1C3A2E] hover:bg-[#F4EEE3]">−</button>
             <span className="w-8 text-center text-base font-bold tabular-nums text-[#1C3A2E]">{qty}</span>
-            <button type="button" aria-label={c.qtyMore} title={atStock ? c.stock.noMore : undefined} onClick={() => changeQty(item.key, 1)} disabled={!canAdd} className="h-12 w-11 text-xl text-[#1C3A2E] hover:bg-[#F4EEE3] disabled:opacity-40">+</button>
+            <button type="button" aria-label={c.qtyMore} title={atStock ? c.stock.noMore : undefined} onClick={() => changeQty(item.key, 1)} disabled={!canAdd} className="h-11 w-10 text-xl text-[#1C3A2E] hover:bg-[#F4EEE3] disabled:opacity-40">+</button>
           </div>
         </div>
         {atStock && <p data-stock-limit="true" className="text-[13px]" style={{ color: dark ? GOLD_SOFT : '#8A6A1F' }}>{c.stock.noMore}</p>}
       </div>
     );
   };
+
+  /// Другий рядок блоку покупки: форма «Повідомити» (немає в наявності) або пояснення до паузи.
+  const hasExtra = (item: ShelfItem) => (item.paused ? !!item.pausedNote : item.stock === 0);
+  const Extra = ({ item, dark = false }: { item: ShelfItem; dark?: boolean }) => {
+    if (item.paused) {
+      return item.pausedNote ? <p className="mt-3 text-sm leading-snug" style={{ color: dark ? '#B9C6BF' : '#47594F' }}>{item.pausedNote}</p> : null;
+    }
+    if (item.stock === 0) return <StockNotifyForm productKey={item.key} labels={c.stock} dark={dark} />;
+    return null;
+  };
+  /// Блок покупки — однаковий у картці й у докладному блоці: ряд 1 «ціна · кнопка / статус»,
+  /// ряд 2 на всю ширину (форма «Повідомити» чи пояснення).
+  const BuyBlock = ({ item, size, dark = false, compact = false }: { item: ShelfItem; size: number; dark?: boolean; compact?: boolean }) => (
+    <div className="w-full">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        {Price({ item, size, dark })}
+        {Buy({ item, dark, compact })}
+      </div>
+      {hasExtra(item) && <div>{Extra({ item, dark })}</div>}
+    </div>
+  );
+  const gridClass = shelf.length >= 3 ? 'md:grid-cols-2 lg:grid-cols-3' : shelf.length === 2 ? 'md:grid-cols-2' : 'max-w-[560px]';
 
   return (
     <div style={{ background: '#FAF6F0', color: GREEN, paddingBottom: cartLines.length > 0 ? 110 : 0 }}>
@@ -360,30 +379,24 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
       </section>
 
       {/* Вітрина */}
-      <section id="catalog" className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-10 scroll-mt-24">
-        <h2 className="text-[clamp(32px,4vw,50px)] leading-[1.05]" style={{ fontFamily: SERIF }}>{c.catalogTitle}</h2>
-        <div className="mt-9 grid gap-7 md:grid-cols-2">
+      <section id="catalog" className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-8 scroll-mt-24">
+        <h2 className="text-[clamp(28px,3vw,40px)] leading-[1.05]" style={{ fontFamily: SERIF }}>{c.catalogTitle}</h2>
+        <div className={`mt-6 grid gap-6 ${gridClass}`}>
           {shelf.map((it) => (
-            <article key={it.key} className="flex flex-col overflow-hidden rounded-[22px] border border-[#E9E2D6] bg-white" data-print-product={it.anchor}>
+            <article key={it.key} className="flex flex-col overflow-hidden rounded-[20px] border border-[#E9E2D6] bg-white" data-print-product={it.anchor}>
               <button type="button" disabled={it.images.length === 0} onClick={() => openPhoto(it.images, 0, it.title)}
-                className="group relative block w-full cursor-zoom-in disabled:cursor-default" style={{ aspectRatio: '5 / 4', background: '#EFE7DA' }} aria-label={`${it.title} — ${c.photoOpen}`}>
-                {it.images[0] && <Image src={it.images[0]} alt="" fill sizes="(max-width: 768px) 100vw, 620px" style={{ objectFit: 'cover' }} quality={85} />}
-                {!(it.stock !== null && it.stock >= 1 && it.stock <= STOCK_FEW_MAX && !it.paused) && (
-                  <span className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-[12.5px] font-bold text-[#1C3A2E]">
-                    <span className="inline-block h-2 w-2 rounded-full" style={{ background: it.unavailable ? '#B8891F' : '#1F7A4D' }} />
-                    {it.paused ? it.pausedLabel : it.stock === 0 ? c.stock.none : c.inStock}
-                  </span>
-                )}
+                className="group relative block w-full cursor-pointer disabled:cursor-default" style={{ height: 280, background: '#EFE7DA' }} aria-label={`${it.title} — ${c.photoOpen}`}>
+                {it.images[0] && <Image src={it.images[0]} alt="" fill sizes="(max-width: 768px) 100vw, 600px" style={{ objectFit: 'cover' }} quality={85} />}
+                {stockBadge(it)}
                 {it.images.length > 0 && zoomBadge}
               </button>
-              <div className="flex flex-1 flex-col gap-3 p-6 sm:p-7">
-                <h3 className="text-[34px] leading-[1.05]" style={{ fontFamily: SERIF }}>{it.title}</h3>
-                {it.short && <p className="text-[15.5px] leading-relaxed text-[#47594F] line-clamp-3">{it.short}</p>}
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5">
-                  <Price item={it} size={44} />
-                  {Buy({ item: it })}
+              <div className="flex flex-1 flex-col gap-2.5 p-5">
+                <h3 className="text-[25px] leading-[1.1]" style={{ fontFamily: SERIF }}>{it.title}</h3>
+                {it.short && <p className="text-[14.5px] leading-snug text-[#47594F] line-clamp-2">{it.short}</p>}
+                <div className="mt-auto flex flex-col gap-2.5 pt-2">
+                  {BuyBlock({ item: it, size: 34, compact: true })}
+                  <a href={`#${it.anchor}`} className="self-start text-[14px] font-semibold underline underline-offset-4 text-[#1C3A2E] hover:text-[#8A6A1F]">{c.more}</a>
                 </div>
-                <a href={`#${it.anchor}`} className="mt-1 text-[14.5px] font-semibold underline underline-offset-4 text-[#1C3A2E] hover:text-[#8A6A1F]">{c.more}</a>
               </div>
             </article>
           ))}
@@ -410,32 +423,32 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
         const full = products.find((p) => p.id === it.key)!;
         const active = Math.min(activeImage[it.key] ?? 0, Math.max(0, it.images.length - 1));
         return (
-          <section key={it.key} id={it.anchor} className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-16 sm:pt-20 scroll-mt-24 flex flex-wrap items-center gap-x-14 gap-y-10">
-            <div className="flex-[1_1_440px] min-w-0">
+          <section key={it.key} id={it.anchor} className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-12 sm:pt-14 scroll-mt-24 flex flex-wrap items-center justify-start gap-x-14 gap-y-8">
+            <div className="min-w-0 max-w-full" style={{ flex: '0 0 auto', width: PHOTO_W }}>
               <button type="button" disabled={it.images.length === 0} onClick={() => openPhoto(it.images, active, it.title)}
-                className="group relative block w-full cursor-zoom-in overflow-hidden rounded-[18px] disabled:cursor-default" style={{ aspectRatio: '4 / 5', background: '#EFE7DA' }} aria-label={`${it.title} — ${c.photoOpen}`}>
+                className="group relative block cursor-pointer overflow-hidden rounded-[18px] disabled:cursor-default" style={{ aspectRatio: '4 / 5', width: '100%', background: '#EFE7DA' }} aria-label={`${it.title} — ${c.photoOpen}`}>
                 {it.images[active] && <Image src={it.images[active]} alt="" fill sizes="(max-width: 768px) 100vw, 560px" style={{ objectFit: 'cover' }} quality={85} />}
+                {stockBadge(it)}
                 {it.images.length > 0 && zoomBadge}
               </button>
               {it.images.length > 1 && (
-                <div className="mt-3 flex flex-wrap gap-2.5">
+                <div className="mt-2.5 flex flex-wrap gap-2">
                   {it.images.map((src, i) => (
                     <button key={src} type="button" onClick={() => setActiveImage((prev) => ({ ...prev, [it.key]: i }))}
                       aria-label={`${it.title} — ${i + 1}`} aria-pressed={i === active}
-                      className="relative h-[88px] w-[70px] overflow-hidden rounded-[10px]"
+                      className="relative h-[60px] w-[48px] overflow-hidden rounded-[8px]"
                       style={{ border: i === active ? '2px solid #B8891F' : '2px solid transparent', opacity: i === active ? 1 : 0.7, background: '#EFE7DA' }}>
-                      <Image src={src} alt="" fill sizes="70px" style={{ objectFit: 'cover' }} />
+                      <Image src={src} alt="" fill sizes="48px" style={{ objectFit: 'cover' }} />
                     </button>
                   ))}
                 </div>
               )}
             </div>
-            <div className="flex-[1_1_400px] min-w-0">
-              <h2 className="text-[clamp(34px,4vw,54px)] leading-[1.03]" style={{ fontFamily: SERIF }}>{it.title}</h2>
-              {full.description && <p className="mt-5 whitespace-pre-line text-[17px] leading-[1.65] text-[#47594F]">{full.description}</p>}
-              <div className="mt-8 flex flex-wrap items-center gap-5">
-                <Price item={it} size={52} />
-                {Buy({ item: it })}
+            <div className="min-w-0 max-w-[560px] flex-[1_1_320px]">
+              <h2 className="text-[clamp(28px,3vw,40px)] leading-[1.05]" style={{ fontFamily: SERIF }}>{it.title}</h2>
+              {full.description && <p className="mt-3 whitespace-pre-line text-[15.5px] leading-[1.55] text-[#47594F]">{full.description}</p>}
+              <div className="mt-5 max-w-[520px]">
+                {BuyBlock({ item: it, size: 40 })}
               </div>
             </div>
           </section>
@@ -443,29 +456,29 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
       })}
 
       {/* Докладно про гру */}
-      <section id="connector" className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-16 sm:pt-20 scroll-mt-24">
-        <div className="flex flex-wrap items-center gap-x-14 gap-y-10 rounded-[28px] p-7 sm:p-12 lg:p-14" style={{ background: DEEP, color: '#FAF6F0' }}>
+      <section id="connector" className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-12 sm:pt-14 scroll-mt-24">
+        <div className="flex flex-wrap items-center gap-x-12 gap-y-8 rounded-[26px] p-6 sm:p-9 lg:p-10" style={{ background: DEEP, color: '#FAF6F0' }}>
           <div className="flex-[1_1_440px] min-w-0">
-            <h2 className="text-[clamp(40px,5vw,68px)] leading-none" style={{ fontFamily: SERIF }}>{c.gameTitle}</h2>
-            <p className="mt-3.5 text-lg" style={{ color: '#D5DDD8' }}>{c.gameSubtitle}</p>
-            <ul className="mt-8 flex flex-wrap gap-x-11 gap-y-5">
+            <h2 className="text-[clamp(32px,3.6vw,50px)] leading-none" style={{ fontFamily: SERIF }}>{c.gameTitle}</h2>
+            <p className="mt-2.5 text-base" style={{ color: '#D5DDD8' }}>{c.gameSubtitle}</p>
+            <ul className="mt-5 flex flex-wrap gap-x-9 gap-y-3">
               {c.cards.map((card) => (
                 <li key={card.label}>
-                  <span className="block text-[56px] leading-none" style={{ fontFamily: SERIF, color: GOLD_SOFT }}>{card.count}</span>
-                  <span className="mt-1.5 block max-w-[140px] text-sm" style={{ color: '#B9C6BF' }}>{card.label}</span>
+                  <span className="block text-[40px] leading-none" style={{ fontFamily: SERIF, color: GOLD_SOFT }}>{card.count}</span>
+                  <span className="mt-1 block max-w-[140px] text-[13px]" style={{ color: '#B9C6BF' }}>{card.label}</span>
                 </li>
               ))}
             </ul>
-            <p className="mt-8 max-w-[560px] text-[16px] leading-relaxed" style={{ color: '#D5DDD8' }}>{c.desc1}</p>
-            <div className="mt-9 flex flex-wrap items-center gap-5">
-              <Price item={connector} size={52} dark />
-              {Buy({ item: connector, dark: true })}
+            <p className="mt-5 max-w-[560px] text-[15px] leading-[1.55]" style={{ color: '#D5DDD8' }}>{c.desc1}</p>
+            <div className="mt-6 max-w-[520px]">
+              {BuyBlock({ item: connector, size: 40, dark: true })}
             </div>
           </div>
           <div className="flex-[1_1_360px] min-w-0">
             <button type="button" onClick={() => openPhoto(connector.images, 0, c.gameTitle)}
-              className="group relative block w-full cursor-zoom-in overflow-hidden rounded-[20px]" style={{ aspectRatio: '4 / 5' }} aria-label={`${c.gameTitle} — ${c.photoOpen}`}>
+              className="group relative mx-auto block cursor-pointer overflow-hidden rounded-[18px]" style={{ aspectRatio: '4 / 5', width: PHOTO_W }} aria-label={`${c.gameTitle} — ${c.photoOpen}`}>
               <Image src={CONNECTOR_IMAGE} alt="" fill sizes="(max-width: 768px) 100vw, 480px" style={{ objectFit: 'cover' }} quality={85} />
+              {stockBadge(connector)}
               {zoomBadge}
             </button>
           </div>

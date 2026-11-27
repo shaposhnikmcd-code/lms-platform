@@ -111,14 +111,14 @@ export default function StockNotifyForm({
 
   if (status === 'done') {
     return (
-      <p role="status" data-stock-notify="done" className="mt-2 text-sm leading-snug" style={{ color: text }}>
-        {labels.notifyDone.replace('{email}', sentTo)}
+      <p role="status" data-stock-notify="done" className="mt-3 flex min-h-[68px] w-full items-center text-sm leading-snug" style={{ color: text }}>
+        <span>{'✓ '}{labels.notifyDone.replace('{email}', sentTo)}</span>
       </p>
     );
   }
 
   return (
-    <form onSubmit={submit} noValidate data-stock-notify="form" className="mt-3 w-full max-w-[360px]">
+    <form onSubmit={submit} noValidate data-stock-notify="form" className="mt-3 w-full text-left">
       <p className="mb-1.5 text-[13px] font-semibold" style={{ color: text }}>{labels.notifyTitle}</p>
       <div className="flex gap-2">
         <input

@@ -235,7 +235,7 @@ Filter dropdown в Платежах і таб у Логах для конект�
 
 ## Конектор — зупинка продажу з адмінки
 
-Стан продажу гри живе в singleton `ConnectorSalesSetting` ([lib/connectorSales.ts](lib/connectorSales.ts), API `POST /api/admin/connector/sales`, панель «Продаж гри на сайті» вгорі `/dashboard/admin/connector`). Коли `paused=true`: на `/games` і `/links/connector` замість «Замовити» — неактивна кнопка і необовʼязковий рядок пояснення, **тексти окремі на кожну мову** (uk/en/pl, `connectorSalesForLocale`): порожня кнопка → дефолт для цієї мови (`CONNECTOR_PAUSED_LABEL_DEFAULT`), порожнє пояснення → рядка нема (українське іншим мовам не підставляти); `POST /api/connector` відповідає 409 `sales_paused` для не-адмінів (ADMIN/MANAGER проходять для тестів). Відсутній рядок = продаж відкритий; збій БД = відкритий (fail-open, як і ціна).
+Стан продажу гри живе в singleton `ConnectorSalesSetting` ([lib/connectorSales.ts](lib/connectorSales.ts), API `POST /api/admin/connector/sales`, редагування гри — перший рядок вкладки «Товари» на `/dashboard/admin/connector`; на вкладці «Замовлення» лише тонке нагадування, якщо продаж зупинено або залишок 0). Коли `paused=true`: на `/games` і `/links/connector` замість «Замовити» — неактивна кнопка і необовʼязковий рядок пояснення, **тексти окремі на кожну мову** (uk/en/pl, `connectorSalesForLocale`): порожня кнопка → дефолт для цієї мови (`CONNECTOR_PAUSED_LABEL_DEFAULT`), порожнє пояснення → рядка нема (українське іншим мовам не підставляти); `POST /api/connector` відповідає 409 `sales_paused` для не-адмінів (ADMIN/MANAGER проходять для тестів). Відсутній рядок = продаж відкритий; збій БД = відкритий (fail-open, як і ціна).
 
 ## Поліграфія — каталог товарів і замовлення з кількома позиціями
 

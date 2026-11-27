@@ -1,7 +1,7 @@
 import { Link } from '@/i18n/navigation';
 import AutoRedirect from './_components/AutoRedirect';
 import PurchaseTracker from './_components/PurchaseTracker';
-import { resolvePaymentByOrderRef, type PaymentResolution } from '@/lib/paymentStatus';
+import { resolvePaymentByOrderRef, getConnectorOrderSummary, type PaymentResolution } from '@/lib/paymentStatus';
 import { buildPurchaseEvent, type GA4PurchaseEvent } from '@/lib/analytics/buildPurchaseEvent';
 
 interface Props {
@@ -18,10 +18,19 @@ export default async function PaymentSuccessPage({ searchParams }: Props) {
   // No orderRef → legacy/unknown flow → behave as before (assume success).
   let resolution: PaymentResolution = 'PAID';
   let purchaseEvent: GA4PurchaseEvent | null = null;
+  // Склад замовлення «Поліграфії» (лише назви й кількості, без персональних даних).
+  let orderSummary: string | null = null;
   if (orderRef) {
     const r = await resolvePaymentByOrderRef(orderRef);
     resolution = r.resolution === 'NOT_FOUND' ? 'PAID' : r.resolution;
     if (resolution === 'PAID') {
+      if (isConnector) {
+        try {
+          orderSummary = await getConnectorOrderSummary(orderRef);
+        } catch {
+          orderSummary = null;
+        }
+      }
       try {
         purchaseEvent = await buildPurchaseEvent(orderRef);
       } catch {
@@ -106,7 +115,8 @@ export default async function PaymentSuccessPage({ searchParams }: Props) {
           </>
         ) : isConnector ? (
           <>
-            <p className="text-gray-500 mb-2">Дякуємо за замовлення гри Конектор.</p>
+            <p className="text-gray-500 mb-2">Дякуємо за замовлення!</p>
+            {orderSummary && <p className="text-gray-700 font-medium mb-2">Ваше замовлення: {orderSummary}</p>}
             <p className="text-gray-500 mb-6">
               Зачекайте, ми переадресуємо вас на сторінку з деталями…
             </p>
