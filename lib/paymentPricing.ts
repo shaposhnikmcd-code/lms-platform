@@ -3,6 +3,7 @@
 /// Забезпечує, що clientAmount не може бути підроблений (C1 security fix).
 
 import { orderItemsProductName } from '@/lib/printOrderItems';
+import { isPromoWindowActive } from '@/lib/promoWindow';
 import { GIFT_ORDER_PREFIX } from '@/lib/giftCertificateRules';
 import prisma from './prisma';
 import { COURSES_BY_SLUG } from './coursesCatalog';
@@ -140,18 +141,9 @@ export async function resolveServerPricing(args: {
   return null;
 }
 
-/// Перевіряє, чи поточний момент входить у вікно дії промокоду.
-/// `null` для startsAt — активний з самого створення; `null` для expiresAt — без терміну.
-/// Експортовано, щоб переюзати з `/api/promo/validate` (єдина дефініція = single source of truth).
-export function isPromoWindowActive(
-  startsAt: Date | null | undefined,
-  expiresAt: Date | null | undefined,
-  now: Date = new Date(),
-): boolean {
-  if (startsAt && now.getTime() < startsAt.getTime()) return false;
-  if (expiresAt && now.getTime() >= expiresAt.getTime()) return false;
-  return true;
-}
+/// Вікно дії промокоду. Єдина дефініція живе в `lib/promoWindow.ts` (чиста, без БД —
+/// її беруть і правила цін «Поліграфії»); тут реекспорт, щоб наявні імпорти працювали.
+export { isPromoWindowActive };
 
 /// Застосовує promo код до базової ціни на сервері (без довіри до клієнта).
 /// Повертає { discountedPrice, promoId } — і потім саме ROUTE вирішує коли

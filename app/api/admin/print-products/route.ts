@@ -7,6 +7,7 @@ import {
   PRINT_DESCRIPTION_MAX,
   PRINT_PRICE_MAX,
   PRINT_IMAGES_MAX,
+  getPrintItemPricing,
 } from '@/lib/printProducts';
 import { CONNECTOR_PAUSED_LABEL_MAX, CONNECTOR_PAUSED_NOTE_MAX } from '@/lib/connectorSales';
 import type { TranslatableTexts } from '@/lib/printTranslations';
@@ -24,7 +25,8 @@ export const maxDuration = 60;
 /// Каталог «Поліграфія» в адмінці (вкладка «Товари» на /dashboard/admin/connector). Лише ADMIN.
 /// GET   — усі товари (включно з прихованими).
 /// POST  — створити товар.
-/// PATCH — змінити товар за `id` (передаються лише поля, які міняються).
+/// PATCH — змінити товар за `id` (передаються лише поля, які міняються). Ціну — ні: вона
+///         задається при створенні, а далі міняється в адмінці «Курси» (рядок товару).
 /// Видалення немає свідомо: товар ховають з сайту (`active=false`), щоб історія
 /// замовлень не втрачала посилання на нього.
 /// `stock` — «В наявності, шт.»: ціле 0…100000 або null/'' (не вести). У списку кожен товар
@@ -33,7 +35,7 @@ export const maxDuration = 60;
 /// паузу при залишку null/>0), а на нього хтось чекає, — усім чекаючим іде лист (у відповіді
 /// `backInStockQueued` = скільки; правило — `backInStockTrigger`).
 /// Створення товару, зміна українських назви/опису/текстів паузи або стертий переклад, коли бракує EN/PL
-/// перекладу, — лист «товар без перекладу» на `PRINT_NOTIFY_EMAILS` (`missingTranslations`).
+/// перекладу, — сповіщення «товар без перекладу» (`notifyStaff`, тема 'catalog'; `missingTranslations`).
 
 type Clean = string | null | 'invalid';
 
@@ -108,7 +110,10 @@ function parseFields(body: Body, partial: boolean): { data: Record<string, unkno
     if (v === 'invalid') return { error: `Опис — до ${PRINT_DESCRIPTION_MAX} символів` };
     data[k] = v;
   }
-  if (!partial || has('price')) {
+  // Ціна — лише при створенні (початкова). Далі чинна ціна живе в адмінці «Курси»
+  // (`CategoryPromoOverride` `print:<id>`), тож у PATCH поле `price` ігнорується: інакше
+  // було б два місця, де «живе» ціна товару (стара вкладка адмінки ще може його слати).
+  if (!partial) {
     const p = body.price;
     if (typeof p !== 'number' || !Number.isInteger(p) || p < 1 || p > PRINT_PRICE_MAX) {
       return { error: `Ціна — ціле число від 1 до ${PRINT_PRICE_MAX} ₴` };
@@ -155,7 +160,14 @@ async function listProducts() {
     prisma.printProduct.findMany({ orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
     waitingCountsByProduct(),
   ]);
-  return rows.map((r) => ({ ...r, waiting: waiting[r.id] ?? 0 }));
+  // `price` у відповіді — ЧИННА ціна (та, що на сайті й в оплаті), `initialPrice` — початкова.
+  const pricing = await getPrintItemPricing({ products: rows });
+  return rows.map((r) => ({
+    ...r,
+    price: pricing.get(r.id)?.price ?? r.price,
+    initialPrice: r.price,
+    waiting: waiting[r.id] ?? 0,
+  }));
 }
 
 /// Лист «товар без перекладу» після відповіді адміну. Збій листа збереження не ламає.

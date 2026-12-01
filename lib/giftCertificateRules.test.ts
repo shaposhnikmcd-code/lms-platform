@@ -18,7 +18,83 @@ import {
   CONSULTATIONS_FORMS_UK,
   GIFT_CONSULTATIONS_COUNT,
   GIFT_CONSULTATIONS_DEFAULT_PRICE,
+  GIFT_VALIDITY_DEFAULT_MONTHS,
+  GIFT_VALIDITY_MIN_MONTHS,
+  GIFT_EXPIRY_REMINDER_DAYS,
+  GIFT_ORDER_PREFIX,
+  GIFT_MANUAL_ORDER_PREFIX,
+  giftMaxDeliverDays,
+  giftValidityLine,
+  isManualGift,
+  monthsWord,
+  monthsGenUk,
+  addMonths,
 } from './giftCertificateRules';
+
+test('строк дії: типово 2 місяці', () => {
+  assert.equal(GIFT_VALIDITY_DEFAULT_MONTHS, 2);
+});
+
+test('форми «місяць»: називний після числа і родовий після «протягом»', () => {
+  const nom: Record<number, string> = { 1: 'місяць', 2: 'місяці', 4: 'місяці', 5: 'місяців', 11: 'місяців', 12: 'місяців', 21: 'місяць', 22: 'місяці', 36: 'місяців' };
+  for (const [n, w] of Object.entries(nom)) assert.equal(monthsWord(Number(n)), w, `nom ${n}`);
+  const gen: Record<number, string> = { 1: 'місяця', 2: 'місяців', 3: 'місяців', 5: 'місяців', 11: 'місяців', 21: 'місяця', 22: 'місяців', 36: 'місяців' };
+  for (const [n, w] of Object.entries(gen)) assert.equal(monthsGenUk(Number(n)), w, `gen ${n}`);
+});
+
+test('день вручення: для 1, 2, 3, 6 місяців — додатне вікно, після якого лишається вікно нагадування', () => {
+  assert.equal(giftMaxDeliverDays(1), 14);
+  assert.equal(giftMaxDeliverDays(2), 42);
+  assert.equal(giftMaxDeliverDays(3), 60);
+  assert.equal(giftMaxDeliverDays(6), 60);
+  // Найгірший випадок — купівля 31.01 (строк у днях найкоротший): після найпізнішого дня
+  // вручення до кінця строку має лишатись щонайменше вікно нагадування.
+  for (const months of [GIFT_VALIDITY_MIN_MONTHS, 1, 2, 3, 6, 12]) {
+    const max = giftMaxDeliverDays(months);
+    assert.ok(max > 0, `months ${months}`);
+    for (const start of ['2027-01-31', '2026-12-31', '2027-02-01', '2027-07-31']) {
+      const from = new Date(`${start}T10:00:00.000Z`);
+      const days = (addMonths(from, months).getTime() - from.getTime()) / 86_400_000;
+      assert.ok(days - max >= GIFT_EXPIRY_REMINDER_DAYS, `months ${months} from ${start}: ${days} − ${max}`);
+    }
+  }
+});
+
+test('рядок строку: курси й пакет — «Активуйте … після придбання»', () => {
+  const expiresAt = new Date('2027-02-01T10:00:00.000Z');
+  assert.equal(
+    giftValidityLine({ kind: 'COURSES', expiresAt, validMonths: 2 }),
+    'Активуйте сертифікат до 01.02.2027 — протягом 2 місяців після придбання',
+  );
+  assert.equal(
+    giftValidityLine({ kind: 'BUNDLE', expiresAt, validMonths: 1 }),
+    'Активуйте сертифікат до 01.02.2027 — протягом 1 місяця після придбання',
+  );
+  assert.equal(giftValidityLine({ kind: 'COURSES', expiresAt: null, validMonths: 2 }), '');
+});
+
+test('рядок строку: консультації — «Усі консультації потрібно використати …», одна — «Консультацію …»', () => {
+  const expiresAt = '2027-02-01T10:00:00.000Z';
+  assert.equal(
+    giftValidityLine({ kind: 'CONSULTATIONS', expiresAt, validMonths: 2, consultationsCount: 3 }),
+    'Усі консультації потрібно використати до 01.02.2027 — протягом 2 місяців',
+  );
+  // Старі сертифікати без кількості = 3.
+  assert.equal(
+    giftValidityLine({ kind: 'CONSULTATIONS', expiresAt, validMonths: 6, consultationsCount: null }),
+    'Усі консультації потрібно використати до 01.02.2027 — протягом 6 місяців',
+  );
+  assert.equal(
+    giftValidityLine({ kind: 'CONSULTATIONS', expiresAt, validMonths: 21, consultationsCount: 1 }),
+    'Консультацію потрібно використати до 01.02.2027 — протягом 21 місяця',
+  );
+});
+
+test('видано вручну: префікс замовлення, який WayForPay не впізнає як сертифікат', () => {
+  assert.equal(isManualGift({ orderReference: `${GIFT_MANUAL_ORDER_PREFIX}1_abc` }), true);
+  assert.equal(isManualGift({ orderReference: `${GIFT_ORDER_PREFIX}1_abc` }), false);
+  assert.equal(`${GIFT_MANUAL_ORDER_PREFIX}1_abc`.startsWith(GIFT_ORDER_PREFIX), false);
+});
 
 test('варіанти: коректні — сортуються за кількістю', () => {
   const r = validateConsultationPackages([{ count: 5, price: 4000 }, { count: 1, price: 900 }, { count: 3, price: 2700 }]);

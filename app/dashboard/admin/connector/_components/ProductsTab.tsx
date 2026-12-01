@@ -28,8 +28,9 @@ import {
 /// «В наявності, шт.» — залишок (порожньо — не ведеться); «чекають: N» — скільки людей
 /// лишили пошту, щоб дізнатись, коли товар/гра зʼявиться.
 /// Товари пишуть через `/api/admin/print-products`, гра — через `/api/admin/connector/sales`,
-/// фото вантажиться через `/api/upload`. Ціна гри тут лише для читання: вона в
-/// `CategoryPromoOverride` (category `connector`), міняється на /dashboard/admin/courses.
+/// фото вантажиться через `/api/upload`. Ціна гри і наявного товару тут лише для читання:
+/// вона в `CategoryPromoOverride` (category `connector` / `print:<id>`), міняється на
+/// /dashboard/admin/courses разом із промокодами. Ціну нового товару задають при створенні.
 
 interface Product {
   id: string;
@@ -40,6 +41,7 @@ interface Product {
   descriptionUk: string;
   descriptionEn: string | null;
   descriptionPl: string | null;
+  /// Чинна ціна (з «Курсів»; без запису там — початкова).
   price: number;
   images: string[];
   active: boolean;
@@ -68,6 +70,13 @@ const EMPTY: Draft = {
   price: '', stock: '', images: [], active: true, paused: false,
   pausedLabel: '', pausedNote: '', pausedLabelEn: '', pausedNoteEn: '', pausedLabelPl: '', pausedNotePl: '',
 };
+
+/// Чернетка без ціни — для PATCH: ціну наявного товару тут не міняють (вона в «Курсах»).
+function omitPrice(d: Draft): Partial<Draft> {
+  const rest: Partial<Draft> = { ...d };
+  delete rest.price;
+  return rest;
+}
 
 function toDraft(p: Product): Draft {
   return {
@@ -661,7 +670,8 @@ function ProductEditor({
   async function save() {
     const price = Number(d.price);
     if (!d.titleUk.trim()) { setError('Вкажіть назву українською'); return; }
-    if (!Number.isInteger(price) || price < 1) { setError('Вкажіть ціну — ціле число гривень'); return; }
+    // Ціна задається лише для нового товару (початкова); далі — в «Курсах».
+    if (!product && (!Number.isInteger(price) || price < 1)) { setError('Вкажіть ціну — ціле число гривень'); return; }
     const stockText = d.stock.trim();
     const stock = stockText === '' ? null : Number(stockText);
     if (stock !== null && (!Number.isInteger(stock) || stock < 0 || stock > STOCK_MAX)) {
@@ -674,7 +684,11 @@ function ProductEditor({
       const res = await fetch('/api/admin/print-products', {
         method: product ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...(product ? { id: product.id } : {}), ...d, price, stock }),
+        body: JSON.stringify(
+          product
+            ? { id: product.id, ...omitPrice(d), stock }
+            : { ...d, price, stock },
+        ),
       });
       const data = (await res.json().catch(() => ({}))) as { products?: Product[]; backInStockQueued?: number; error?: string };
       if (!res.ok || !data.products) { setError(data.error ?? `Помилка ${res.status}`); return; }
@@ -723,17 +737,39 @@ function ProductEditor({
       </div>
 
       <div className="mt-4 flex flex-wrap items-start gap-6">
-        <div>
-          <label className={labelCls}>Ціна за одиницю, ₴</label>
-          <input
-            aria-label="Ціна"
-            inputMode="numeric"
-            className={`${inputCls} h-[38px] w-32 tabular-nums`}
-            value={d.price}
-            onChange={(e) => set('price', e.target.value.replace(/[^\d]/g, ''))}
-            placeholder="150"
-          />
-        </div>
+        {product ? (
+          <div>
+            <span className={labelCls}>Ціна за одиницю, ₴</span>
+            <div
+              aria-label="Ціна (лише для читання)"
+              className={`${inputCls} flex h-[38px] w-40 items-center tabular-nums font-semibold ${dark ? '!bg-white/[0.03] !text-slate-200' : '!bg-stone-100/70 !text-stone-800'}`}
+            >
+              {product.price.toLocaleString('uk-UA')} ₴
+            </div>
+            <p className={`mt-1 text-[11px] ${muted}`}>
+              Змінюється в{' '}
+              <Link
+                href="/dashboard/admin/courses"
+                className={`underline underline-offset-2 ${dark ? 'text-amber-300 hover:text-amber-200' : 'text-amber-800 hover:text-amber-900'}`}
+              >
+                Курси → «{product.titleUk}»
+              </Link>
+            </p>
+          </div>
+        ) : (
+          <div>
+            <label className={labelCls}>Ціна за одиницю, ₴</label>
+            <input
+              aria-label="Ціна"
+              inputMode="numeric"
+              className={`${inputCls} h-[38px] w-32 tabular-nums`}
+              value={d.price}
+              onChange={(e) => set('price', e.target.value.replace(/[^\d]/g, ''))}
+              placeholder="150"
+            />
+            <p className={`mt-1 text-[11px] ${muted}`}>Початкова; далі ціна й промокоди — в розділі «Курси»</p>
+          </div>
+        )}
         <div>
           <label className={labelCls}>В наявності, шт.</label>
           <input

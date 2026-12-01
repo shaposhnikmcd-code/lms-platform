@@ -14,12 +14,14 @@ import PromoTimer, { getPromoWindowState } from './PromoTimer';
 /// Зроблено так, щоб не мігрувати існуючі дані: SECRETPASS залишається в колонці "Промокод 2"
 /// (як user звик), а нове порожнє поле для публічного промо з'являється в "Промокод 1".
 export interface CategoryRowData {
-  category: 'bundle' | 'connector' | 'yearly' | 'monthly';
+  /// 'bundle' | 'connector' | 'yearly' | 'monthly' або `print:<id>` — товар каталогу «Поліграфія».
+  category: string;
   titleUk: string;
   icon: string;
   accent: string;
   hint: string;
-  /// Дефолтна базова ціна з коду (для bundle — null, цінами керують самі пакети).
+  /// Дефолтна базова ціна з коду (для bundle — null, цінами керують самі пакети);
+  /// для товару «Поліграфії» — його початкова ціна (`PrintProduct.price`).
   defaultPrice: number | null;
   /// Override базової ціни (з CategoryPromoOverride.price). null = використати defaultPrice.
   price: number | null;
@@ -274,7 +276,7 @@ export default function CategoryRow({
           promo2StartsAt: effPromo2Starts,
           promo2ExpiresAt: effPromo2Expires,
         };
-        const res = await fetch(`/api/admin/category-promo/${row.category}`, {
+        const res = await fetch(`/api/admin/category-promo/${encodeURIComponent(row.category)}`, {
           method: 'PATCH',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
@@ -297,7 +299,7 @@ export default function CategoryRow({
   async function handleReset() {
     setResetting(true);
     try {
-      const res = await fetch(`/api/admin/category-promo/${row.category}`, {
+      const res = await fetch(`/api/admin/category-promo/${encodeURIComponent(row.category)}`, {
         method: 'DELETE',
         credentials: 'include',
       });

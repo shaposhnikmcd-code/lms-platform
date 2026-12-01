@@ -80,7 +80,32 @@ interface FormLabels {
   /// не ламались.
   itemsTitle?: string;
   itemsEmpty?: string;
+  /// Промокод. Необовʼязкові (запасні — українські в `PROMO_DEFAULTS`).
+  promoLabel?: string;
+  promoPlaceholder?: string;
+  promoApply?: string;
+  promoReset?: string;
+  /// «Промокод діє на: {list}».
+  promoAppliedTo?: string;
+  promoNotForChosen?: string;
+  promoNotFound?: string;
+  promoNotStarted?: string;
+  promoExpired?: string;
+  promoCheckError?: string;
 }
+
+const PROMO_DEFAULTS = {
+  promoLabel: 'Промокод',
+  promoPlaceholder: 'Введіть промокод',
+  promoApply: 'Застосувати',
+  promoReset: 'Скинути',
+  promoAppliedTo: 'Промокод діє на: {list}',
+  promoNotForChosen: 'Промокод не діє на обрані товари',
+  promoNotFound: 'Промокод недійсний',
+  promoNotStarted: 'Промокод ще не активний',
+  promoExpired: 'Промокод прострочений',
+  promoCheckError: 'Помилка перевірки',
+} as const;
 
 /// Товар, який можна покласти в замовлення. `key` — 'connector' або id товару каталогу
 /// «Поліграфія» (те саме значення йде в `items[].productId` запиту).
@@ -219,7 +244,12 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
   const [promoApplied, setPromoApplied] = useState(false);
   const [promoLoading, setPromoLoading] = useState(false);
   const [promoError, setPromoError] = useState<string | null>(null);
-  const [promoPrice, setPromoPrice] = useState<number | null>(null);
+  /// Ціна одиниці за промокодом по позиціях, на які він діє (ключ — 'connector' / id товару).
+  /// Рахує сервер (`/api/promo/validate` тією ж функцією, що й суму замовлення).
+  const [promoPrices, setPromoPrices] = useState<Record<string, number> | null>(null);
+  const pl = Object.fromEntries(
+    (Object.keys(PROMO_DEFAULTS) as (keyof typeof PROMO_DEFAULTS)[]).map((k) => [k, l[k] || PROMO_DEFAULTS[k]]),
+  ) as Record<keyof typeof PROMO_DEFAULTS, string>;
 
   const euCityDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -312,14 +342,16 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
   }, [restored, persistKey, formData, phoneCountry, courierAddress, deliveryType, selectedCityRef]);
 
   const isUkraine = formData.country === 'UA';
-  const baseGamePrice = isAdmin ? ADMIN_TEST_PRICE : resolvedGamePrice;
-  const effectiveGamePrice = promoApplied && promoPrice !== null ? promoPrice : baseGamePrice;
-  /// Ціна одиниці: гра — з урахуванням промокоду; товари каталогу — своя ціна
-  /// (промокод Конектора на них не діє). Адмін/менеджер — 1 ₴ за одиницю, як рахує сервер.
-  const unitPrice = (it: OrderCatalogItem) =>
-    it.key === CONNECTOR_KEY ? effectiveGamePrice : (isAdmin ? ADMIN_TEST_PRICE : it.price);
+  /// Ціна одиниці — те саме правило, що й на сервері (`priceOrderLines`): промокод цієї
+  /// позиції → його ціна; інакше адмін/менеджер → 1 ₴; інакше ціна позиції.
+  const promoPriceOf = (key: string): number | null =>
+    promoApplied && promoPrices && typeof promoPrices[key] === 'number' ? promoPrices[key] : null;
+  const basePrice = (it: OrderCatalogItem) => (isAdmin ? ADMIN_TEST_PRICE : it.price);
+  const unitPrice = (it: OrderCatalogItem) => promoPriceOf(it.key) ?? basePrice(it);
   const chosen = items.filter((it) => (quantities[it.key] ?? 0) > 0);
-  const hasConnector = chosen.some((it) => it.key === CONNECTOR_KEY);
+  const gameItem = chosen.find((it) => it.key === CONNECTOR_KEY);
+  /// Позиції замовлення, на які промокод подіяв.
+  const promoHits = chosen.filter((it) => promoPriceOf(it.key) !== null);
   const summaryLines = chosen.map((it) => {
     const q = quantities[it.key];
     return { label: q > 1 ? `${it.title} × ${q}` : it.title, amount: unitPrice(it) * q };
@@ -337,20 +369,31 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
     setPromoLoading(true);
     setPromoError(null);
     try {
+      // Усі позиції форми (не лише обрані): змінив кількість після «Застосувати» — ціна та сама.
       const res = await fetch('/api/promo/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: promoCode.trim(), courseId: 'connector' }),
+        body: JSON.stringify({ code: promoCode.trim(), courseId: 'connector', items: allItems.map((it) => it.key) }),
       });
       const data = await res.json();
-      if (data.valid && typeof data.fixedPrice === 'number') {
+      const prices: Record<string, number> = {};
+      if (data.valid && data.prices && typeof data.prices === 'object') {
+        for (const [k, v] of Object.entries(data.prices as Record<string, unknown>)) {
+          if (typeof v === 'number' && Number.isFinite(v)) prices[k] = v;
+        }
+      }
+      if (Object.keys(prices).length > 0) {
         setPromoApplied(true);
-        setPromoPrice(data.fixedPrice);
+        setPromoPrices(prices);
+      } else if (res.status === 429) {
+        setPromoError(data.message || pl.promoCheckError);
       } else {
-        setPromoError(data.message || 'Промокод недійсний');
+        setPromoError(
+          data.reason === 'not_started' ? pl.promoNotStarted : data.reason === 'expired' ? pl.promoExpired : pl.promoNotFound,
+        );
       }
     } catch {
-      setPromoError('Помилка перевірки');
+      setPromoError(pl.promoCheckError);
     } finally {
       setPromoLoading(false);
     }
@@ -358,7 +401,7 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
 
   const handleResetPromo = () => {
     setPromoApplied(false);
-    setPromoPrice(null);
+    setPromoPrices(null);
     setPromoCode('');
     setPromoError(null);
   };
@@ -520,10 +563,10 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
           city: isUkraine ? formData.city : `${selectedCountry?.name}, ${formData.city}`,
           postOffice: deliveryAddress,
           amount: payableAmount,
-          gamePrice: effectiveGamePrice,
+          gamePrice: gameItem ? unitPrice(gameItem) : undefined,
           shippingCost: estimatedDeliveryCost ?? 0,
           callMe: formData.callMe,
-          promoCode: promoApplied && hasConnector ? promoCode.trim() : undefined,
+          promoCode: promoApplied && promoHits.length > 0 ? promoCode.trim() : undefined,
           items: chosen.map((it) => ({ productId: it.key, quantity: quantities[it.key] })),
         }),
       });
@@ -638,7 +681,12 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
                       <div key={it.key} className="flex items-center justify-between gap-3 px-4 py-3">
                         <div className="min-w-0">
                           <p className={`text-sm font-medium ${q > 0 ? 'text-[#1C3A2E]' : 'text-gray-400'}`}>{it.title}</p>
-                          <p className="text-xs text-gray-500">{`${unitPrice(it)} ${l.currency ?? 'грн'}`}</p>
+                          <p className="text-xs text-gray-500">
+                            {promoPriceOf(it.key) !== null && promoPriceOf(it.key) !== basePrice(it) && (
+                              <s className="mr-1.5 text-gray-400">{`${basePrice(it)} ${l.currency ?? 'грн'}`}</s>
+                            )}
+                            <span className={promoPriceOf(it.key) !== null ? 'font-medium text-green-700' : undefined}>{`${unitPrice(it)} ${l.currency ?? 'грн'}`}</span>
+                          </p>
                           {atStock && <p className="text-xs text-[#8A6A1F]" data-stock-limit>{sl.noMore}</p>}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
@@ -802,10 +850,10 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
 
               {!isUkraine && <DeliveryInfo labels={l} />}
 
-              {hasConnector && (
-              <div>
+              {/* Промокод — для будь-якого складу: код гри діє на гру, код товару — на товар. */}
+              <div data-order-promo>
                 <label htmlFor="connector-promo" className="block text-sm font-medium text-gray-700 mb-1">
-                  Промокод
+                  {pl.promoLabel}
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -817,7 +865,7 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
                       setPromoError(null);
                     }}
                     disabled={promoApplied}
-                    placeholder="Введіть промокод"
+                    placeholder={pl.promoPlaceholder}
                     className="flex-1 px-3 py-2.5 border border-gray-200 rounded-lg uppercase focus:outline-none focus:ring-2 focus:ring-[#D4A017] focus:border-transparent disabled:bg-gray-50 disabled:text-gray-500"
                   />
                   {promoApplied ? (
@@ -826,7 +874,7 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
                       onClick={handleResetPromo}
                       className="px-4 py-2.5 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors text-sm font-medium"
                     >
-                      Скинути
+                      {pl.promoReset}
                     </button>
                   ) : (
                     <button
@@ -835,18 +883,23 @@ export default function OrderForm({ isOpen, onClose, labels, gamePrice, catalog,
                       disabled={promoLoading || !promoCode.trim()}
                       className="px-4 py-2.5 bg-[#D4A017] text-white rounded-lg hover:bg-[#b88913] transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      {promoLoading ? '...' : 'Застосувати'}
+                      {promoLoading ? '...' : pl.promoApply}
                     </button>
                   )}
                 </div>
                 {promoError && <p className="text-red-500 text-sm mt-1">{promoError}</p>}
-                {promoApplied && (
-                  <p className="text-green-600 text-sm mt-1">
-                    ✓ Промокод застосовано: {promoPrice} ₴
+                {promoApplied && (promoHits.length > 0 ? (
+                  <p className="text-green-600 text-sm mt-1" data-promo-applied>
+                    {'✓ '}
+                    {pl.promoAppliedTo.replace(
+                      '{list}',
+                      promoHits.map((it) => `${it.title} — ${unitPrice(it)} ${l.currency ?? 'грн'}`).join('; '),
+                    )}
                   </p>
-                )}
+                ) : (
+                  <p className="text-[#8A6A1F] text-sm mt-1" data-promo-not-chosen>{pl.promoNotForChosen}</p>
+                ))}
               </div>
-              )}
 
               <DeliveryCostSummary
                 isUkraine={isUkraine}

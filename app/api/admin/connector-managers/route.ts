@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import prisma from '@/lib/prisma';
+import { staffFallbackEmails } from '@/lib/staffNotificationRules';
 
 async function requireStaff() {
   const session = await getServerSession(authOptions);
@@ -21,6 +22,8 @@ interface ManagerInput {
   telegramEnabled?: unknown;
   notifyOnNew?: unknown;
   notifyOnPaid?: unknown;
+  notifyOnGifts?: unknown;
+  notifyOnCatalog?: unknown;
 }
 
 function normalizeStr(v: unknown): string | null {
@@ -57,6 +60,12 @@ export async function GET() {
     managers,
     botUsername: 'connectorgame_bot',
     botConfigured: Boolean(process.env.TELEGRAM_CONNECTOR_BOT_TOKEN?.trim()),
+    // Куди йдуть службові сповіщення, коли тему не ввімкнено ні в кого (env або edu@).
+    // Готовий список, щоб сам env не потрапляв у клієнт.
+    staffFallback: {
+      gifts: staffFallbackEmails('gifts'),
+      catalog: staffFallbackEmails('catalog'),
+    },
   });
 }
 
@@ -107,6 +116,8 @@ export async function POST(req: NextRequest) {
       telegramEnabled: body.telegramEnabled === undefined ? true : Boolean(body.telegramEnabled),
       notifyOnNew: body.notifyOnNew === undefined ? true : Boolean(body.notifyOnNew),
       notifyOnPaid: body.notifyOnPaid === undefined ? true : Boolean(body.notifyOnPaid),
+      notifyOnGifts: Boolean(body.notifyOnGifts),
+      notifyOnCatalog: Boolean(body.notifyOnCatalog),
     },
   });
   return NextResponse.json({ manager: created });

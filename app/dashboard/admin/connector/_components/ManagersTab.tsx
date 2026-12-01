@@ -21,6 +21,7 @@ import {
 import { FaTelegram } from 'react-icons/fa';
 import { AdminPanel } from '../../_components/AdminShell';
 import type { Theme } from '../../_components/adminTheme';
+import { planStaffDelivery, STAFF_TOPICS, type StaffTopic } from '@/lib/staffNotificationRules';
 
 interface Manager {
   id: string;
@@ -32,6 +33,8 @@ interface Manager {
   enabled: boolean;
   notifyOnNew: boolean;
   notifyOnPaid: boolean;
+  notifyOnGifts: boolean;
+  notifyOnCatalog: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -43,6 +46,14 @@ interface FlashMsg {
 
 const BOT_USERNAME = 'connectorgame_bot';
 
+/// Підказки до службових тем (чип у картці, галочка у формі, довідка статусів).
+const TOPIC_HINT: Record<StaffTopic, string> = {
+  gifts: 'куплено сертифікат на консультації, повернення коштів, доступ не видано',
+  catalog: 'товар чи текст паузи без англійського або польського перекладу',
+};
+
+type StaffFallback = Record<StaffTopic, string[]>;
+
 export default function ManagersTab({ theme }: { theme: Theme }) {
   const dark = theme === 'dark';
   const [managers, setManagers] = useState<Manager[] | null>(null);
@@ -52,6 +63,7 @@ export default function ManagersTab({ theme }: { theme: Theme }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [flash, setFlash] = useState<FlashMsg | null>(null);
   const [botConfigured, setBotConfigured] = useState(true);
+  const [staffFallback, setStaffFallback] = useState<StaffFallback | null>(null);
 
   async function load() {
     setLoading(true);
@@ -61,6 +73,7 @@ export default function ManagersTab({ theme }: { theme: Theme }) {
       if (res.ok) {
         setManagers(data.managers ?? []);
         setBotConfigured(Boolean(data.botConfigured));
+        setStaffFallback(data.staffFallback ?? null);
       } else {
         setFlash({ kind: 'error', text: data.error || 'Помилка завантаження' });
       }
@@ -160,6 +173,10 @@ export default function ManagersTab({ theme }: { theme: Theme }) {
         </div>
       </div>
 
+      {!loading && managers && staffFallback && (
+        <StaffFallbackNote theme={theme} managers={managers} botConfigured={botConfigured} fallback={staffFallback} />
+      )}
+
       {showInstructions && <Instructions theme={theme} onClose={() => setShowInstructions(false)} />}
 
       {creating && (
@@ -254,6 +271,16 @@ function StatusHelpPopup({ theme, onClose }: { theme: Theme; onClose: () => void
       title: '✅ Оплачено',
       desc: 'Надсилати повідомлення коли клієнт реально оплатив замовлення (статус PAID — гроші пройшли через WayForPay).',
       tip: 'Сигнал «час пакувати і відправляти Новою Поштою».',
+    },
+    {
+      title: '🎁 Сертифікати',
+      desc: `Службові сповіщення про подарункові сертифікати: ${TOPIC_HINT.gifts}.`,
+      tip: 'Якщо не ввімкнено ні в кого — лист іде на запасну адресу (рядок над списком менеджерів).',
+    },
+    {
+      title: '🌐 Товари без перекладу',
+      desc: `Сповіщення, коли в «Поліграфії» збережено ${TOPIC_HINT.catalog}.`,
+      tip: 'Так само: нікого з цією позначкою — лист іде на запасну адресу.',
     },
   ];
 
@@ -423,7 +450,7 @@ function ManagerRow({
   onError: (msg: string) => void;
 }) {
   const dark = theme === 'dark';
-  const [busy, setBusy] = useState<'enable' | 'new' | 'paid' | 'test' | 'delete' | null>(null);
+  const [busy, setBusy] = useState<'enable' | 'new' | 'paid' | 'gifts' | 'catalog' | 'test' | 'delete' | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   async function patch(payload: Record<string, unknown>, marker: typeof busy) {
@@ -568,6 +595,22 @@ function ManagerRow({
               label="🆕 Нова заявка"
               loading={busy === 'new'}
             />
+            <ToggleChip
+              theme={theme}
+              checked={m.notifyOnGifts}
+              onChange={(v) => patch({ notifyOnGifts: v }, 'gifts')}
+              label="🎁 Сертифікати"
+              title={TOPIC_HINT.gifts}
+              loading={busy === 'gifts'}
+            />
+            <ToggleChip
+              theme={theme}
+              checked={m.notifyOnCatalog}
+              onChange={(v) => patch({ notifyOnCatalog: v }, 'catalog')}
+              label="🌐 Товари без перекладу"
+              title={TOPIC_HINT.catalog}
+              loading={busy === 'catalog'}
+            />
             <InfoButton theme={theme} />
           </div>
         </div>
@@ -624,6 +667,36 @@ function ManagerRow({
         />
       )}
     </li>
+  );
+}
+
+/// Рядок над списком: куди зараз ідуть службові сповіщення, якщо тему не ввімкнено ні в кого
+/// (з робочим каналом). Правило — те саме `planStaffDelivery`, що й на сервері; адреси — з API.
+function StaffFallbackNote({
+  theme,
+  managers,
+  botConfigured,
+  fallback,
+}: {
+  theme: Theme;
+  managers: Manager[];
+  botConfigured: boolean;
+  fallback: StaffFallback;
+}) {
+  const dark = theme === 'dark';
+  const what: Record<StaffTopic, string> = { gifts: 'про сертифікати', catalog: 'про товари без перекладу' };
+  const parts = (Object.keys(STAFF_TOPICS) as StaffTopic[])
+    .filter((t) => planStaffDelivery(managers, t, { telegramAvailable: botConfigured }).fallback)
+    .map((t) => `${what[t]} — на ${fallback[t].join(', ')}`);
+  if (parts.length === 0) return null;
+  return (
+    <div className={`flex items-start gap-2 text-[12.5px] leading-snug ${dark ? 'text-slate-400' : 'text-stone-600'}`}>
+      <HiOutlineInformationCircle className="text-base mt-px flex-shrink-0" />
+      <div>
+        Сповіщення {parts.join('; ')} (тему не ввімкнено ні в кого). Щоб обрати, кому й куди, увімкніть «🎁 Сертифікати» чи
+        «🌐 Товари без перекладу» в картці менеджера.
+      </div>
+    </div>
   );
 }
 
@@ -771,12 +844,14 @@ function ToggleChip({
   checked,
   onChange,
   label,
+  title,
   loading,
 }: {
   theme: Theme;
   checked: boolean;
   onChange: (v: boolean) => void;
   label: string;
+  title?: string;
   loading: boolean;
 }) {
   const dark = theme === 'dark';
@@ -785,6 +860,7 @@ function ToggleChip({
       type="button"
       onClick={() => !loading && onChange(!checked)}
       disabled={loading}
+      title={title}
       className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] transition-colors ${
         checked
           ? dark
@@ -825,6 +901,8 @@ function ManagerForm({
   const [telegramEnabled, setTelegramEnabled] = useState(initial?.telegramEnabled ?? true);
   const [notifyOnNew, setNotifyOnNew] = useState(initial?.notifyOnNew ?? true);
   const [notifyOnPaid, setNotifyOnPaid] = useState(initial?.notifyOnPaid ?? true);
+  const [notifyOnGifts, setNotifyOnGifts] = useState(initial?.notifyOnGifts ?? false);
+  const [notifyOnCatalog, setNotifyOnCatalog] = useState(initial?.notifyOnCatalog ?? false);
   const [saving, setSaving] = useState(false);
 
   const isEdit = Boolean(initial);
@@ -855,6 +933,8 @@ function ManagerForm({
           telegramEnabled,
           notifyOnNew,
           notifyOnPaid,
+          notifyOnGifts,
+          notifyOnCatalog,
         }),
       });
       const data = await res.json();
@@ -955,7 +1035,24 @@ function ManagerForm({
           <input type="checkbox" checked={notifyOnNew} onChange={(e) => setNotifyOnNew(e.target.checked)} />
           🆕 Нова заявка
         </label>
+        <label
+          title={TOPIC_HINT.gifts}
+          className={`inline-flex items-center gap-2 text-[13px] cursor-pointer ${dark ? 'text-slate-300' : 'text-stone-700'}`}
+        >
+          <input type="checkbox" checked={notifyOnGifts} onChange={(e) => setNotifyOnGifts(e.target.checked)} />
+          🎁 Сертифікати
+        </label>
+        <label
+          title={TOPIC_HINT.catalog}
+          className={`inline-flex items-center gap-2 text-[13px] cursor-pointer ${dark ? 'text-slate-300' : 'text-stone-700'}`}
+        >
+          <input type="checkbox" checked={notifyOnCatalog} onChange={(e) => setNotifyOnCatalog(e.target.checked)} />
+          🌐 Товари без перекладу
+        </label>
         <InfoButton theme={theme} />
+        <p className={`basis-full text-[11px] leading-snug ${dark ? 'text-slate-500' : 'text-stone-500'}`}>
+          🎁 Сертифікати — {TOPIC_HINT.gifts}.
+        </p>
       </div>
 
       <div className="flex items-center justify-end gap-2 pt-1">

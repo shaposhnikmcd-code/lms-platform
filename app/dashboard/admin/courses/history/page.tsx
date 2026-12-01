@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { COURSES_BY_SLUG } from "@/lib/coursesCatalog";
+import { printProductIdFromCategory } from "@/lib/printPricingRules";
 import HistoryView, { type HistoryEntry } from "./_components/HistoryView";
 
 export const dynamic = "force-dynamic";
@@ -13,11 +14,16 @@ const CATEGORY_META: Record<string, { titleUk: string; icon: string; accent: str
   monthly: { titleUk: 'Річна програма (Місячний платіж)', icon: '🔁', accent: '#6FA8B6' },
 };
 
-function resolveSlugMeta(slug: string) {
+function resolveSlugMeta(slug: string, printTitles: Map<string, string>) {
   if (slug.startsWith('category:')) {
     const key = slug.slice('category:'.length);
     const meta = CATEGORY_META[key];
     if (meta) return { title: meta.titleUk, icon: meta.icon, accent: meta.accent };
+    // Товар «Поліграфії» (`print:<id>`) — назва з каталогу.
+    const productId = printProductIdFromCategory(key);
+    if (productId) {
+      return { title: printTitles.get(productId) ?? 'Товар «Поліграфії»', icon: '🛍', accent: '#7C9D7C' };
+    }
     return { title: slug, icon: null, accent: null };
   }
   const c = COURSES_BY_SLUG[slug];
@@ -25,13 +31,17 @@ function resolveSlugMeta(slug: string) {
 }
 
 export default async function CoursesHistoryPage() {
-  const logs = await prisma.coursePriceAuditLog.findMany({
-    orderBy: { createdAt: "desc" },
-    take: PAGE_SIZE,
-  });
+  const [logs, printProducts] = await Promise.all([
+    prisma.coursePriceAuditLog.findMany({
+      orderBy: { createdAt: "desc" },
+      take: PAGE_SIZE,
+    }),
+    prisma.printProduct.findMany({ select: { id: true, titleUk: true } }),
+  ]);
+  const printTitles = new Map(printProducts.map((p) => [p.id, p.titleUk]));
 
   const entries: HistoryEntry[] = logs.map((l) => {
-    const meta = resolveSlugMeta(l.slug);
+    const meta = resolveSlugMeta(l.slug, printTitles);
     return {
       id: l.id,
       slug: l.slug,

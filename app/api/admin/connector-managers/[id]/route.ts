@@ -68,7 +68,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
         await sendConnectorMessage({
           chatId: m.telegramChatId,
           text:
-            `🧪 <b>Тестове повідомлення</b>\n\nЯкщо ти бачиш це — канал Telegram для менеджера <b>${m.label}</b> працює. Реальні сповіщення про замовлення «Конектор» приходитимуть сюди.`,
+            `🧪 <b>Тестове повідомлення</b>\n\nЯкщо ти бачиш це — канал Telegram для менеджера <b>${m.label}</b> працює. Сюди приходитимуть сповіщення, увімкнені в картці менеджера (замовлення, сертифікати, товари без перекладу).`,
         });
         results.push({ channel: 'telegram', ok: true });
       } catch (e) {
@@ -115,6 +115,8 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   if ('telegramEnabled' in body) data.telegramEnabled = Boolean(body.telegramEnabled);
   if ('notifyOnNew' in body) data.notifyOnNew = Boolean(body.notifyOnNew);
   if ('notifyOnPaid' in body) data.notifyOnPaid = Boolean(body.notifyOnPaid);
+  if ('notifyOnGifts' in body) data.notifyOnGifts = Boolean(body.notifyOnGifts);
+  if ('notifyOnCatalog' in body) data.notifyOnCatalog = Boolean(body.notifyOnCatalog);
 
   // Перевіряємо що після апдейту хоча б один канал заповнений.
   if ('email' in body || 'telegramChatId' in body) {

@@ -49,6 +49,12 @@ const content: GiftContent = {
   builderLead: 'W podsumowaniu od razu widać, jak zobaczy go obdarowana osoba.',
   activateBlockTitle: 'Dostałeś bon w prezencie?',
   activateBlockText: 'Wpisz kod z e-maila lub z PDF i odbierz swój prezent.',
+  noConsultations: {
+    metaDescription: 'Podaruj bliskiej osobie naukę w Ukraińskim Instytucie Służby i Psychoterapii.',
+    heroLead: 'Kurs online lub pakiet kursów — na bonie z Twoimi życzeniami. Wyślemy go e-mailem od razu albo w dniu, który wybierzesz.',
+    kindsLead: 'Jeden kurs, kilka kursów lub gotowy pakiet — osoba uczy się we własnym tempie.',
+    how1Text: 'Kurs lub pakiet kursów. Dodajesz imię i kilka ciepłych słów — znajdą się na bonie.',
+  },
   faqTitle: 'Warto wiedzieć',
   faq: [
     { q: 'Jak długo ważny jest bon?', a: '{validity} Przed końcem ważności przypomnimy e-mailem.' },

@@ -49,6 +49,12 @@ const content: GiftContent = {
   builderLead: 'The summary shows right away how the recipient will see it.',
   activateBlockTitle: 'Were you given a certificate?',
   activateBlockText: 'Enter the code from the email or the PDF and open your gift.',
+  noConsultations: {
+    metaDescription: 'Give someone close to you a course at the Ukrainian Institute of Ministry and Psychotherapy.',
+    heroLead: 'An online course or a course bundle — in a certificate with your own message. We send it by email right away or on the day you choose.',
+    kindsLead: 'One course, several courses or a ready-made bundle — the person studies at their own pace.',
+    how1Text: 'A course or a course bundle. Add a name and a few warm words — they will be on the certificate.',
+  },
   faqTitle: 'Good to know',
   faq: [
     { q: 'How long is the certificate valid?', a: '{validity} We will send a reminder before it expires.' },

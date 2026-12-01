@@ -12,6 +12,7 @@ import {
   getGiftContents,
   getGiftValidityMonths,
   getGiftConsultationPackages,
+  getGiftConsultationsOnSite,
   courseTitle,
   type GiftSelection,
 } from '@/lib/giftCertificates';
@@ -19,13 +20,15 @@ import { GIFT_NAME_MAX, GIFT_MESSAGE_MAX, giftMaxDeliverDays, kyivDateOffset, ty
 
 /// Публічний API подарункових сертифікатів.
 /// GET  — що можна подарувати: курси й пакети з актуальними цінами, варіанти сертифіката
-///        на консультації (кількість + ціна), строк дії нових сертифікатів.
+///        на консультації (кількість + ціна; порожньо, коли їх продаж вимкнено в адмінці —
+///        `consultationsOnSite`), строк дії нових сертифікатів.
 /// POST — `action: 'quote'`  → ціна обраного з промокодом (+ які курси отримувач уже має,
 ///                              якщо вказано його пошту);
 ///        `action: 'create'` → створює сертифікат (PENDING) і повертає `orderReference`
 ///                              для оплати через `/api/wayforpay`.
 /// Консультації: клієнт шле лише `consultationsCount`; ціну сервер бере з налаштування.
-/// Такого варіанта нема → 400 з `code: 'consultations_package_unavailable'`.
+/// Такого варіанта нема → 400 з `code: 'consultations_package_unavailable'`; продаж
+/// консультацій вимкнено → 400 з `code: 'consultations_not_on_sale'` (і quote, і create).
 /// Ціну рахує лише сервер. Доступ до курсів покупка НЕ відкриває.
 
 export const dynamic = 'force-dynamic';
@@ -34,7 +37,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const KINDS: GiftKind[] = ['COURSES', 'BUNDLE', 'CONSULTATIONS'];
 
 export async function GET() {
-  const [prices, bundles, validityMonths, consultationPackages] = await Promise.all([
+  const [prices, bundles, validityMonths, consultationPackages, consultationsOnSite] = await Promise.all([
     getEffectiveCoursePrices(),
     prisma.bundle.findMany({
       where: { published: true, suspendedAt: null },
@@ -43,6 +46,7 @@ export async function GET() {
     }),
     getGiftValidityMonths(),
     getGiftConsultationPackages(),
+    getGiftConsultationsOnSite(),
   ]);
   const courses = COURSES_CATALOG.map((c) => ({ slug: c.slug, title: c.titleUk, price: prices.get(c.slug) ?? c.price }))
     .filter((c) => c.price > 0);
@@ -58,7 +62,8 @@ export async function GET() {
         choiceCount: b.type === 'CHOICE_FREE' ? b.freeCount : 0,
       })),
     validityMonths,
-    consultationPackages,
+    consultationsOnSite,
+    consultationPackages: consultationsOnSite ? consultationPackages : [],
   });
 }
 

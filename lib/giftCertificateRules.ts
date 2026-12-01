@@ -4,10 +4,25 @@
 
 export const GIFT_ORDER_PREFIX = 'gift_';
 
+/// Сертифікат, виданий адміном вручну (не продаж): `orderReference` з цим префіксом.
+/// Свідомо НЕ починається з `gift_` — WayForPay, ціна замовлення і «дякуємо» його не
+/// впізнають. Грошей нема: `amount` = 0, `paidAt` = NULL, покупця нема (`buyerEmail` = '').
+/// `paymentStatus` = PAID тут означає «оплата не потрібна» — щоб відмітка консультацій,
+/// PDF, продовження й скасування працювали як у купленого. У грошових підсумках
+/// (шапка адмінки сертифікатів, «Платежі») такі сертифікати НЕ рахуються — `isManualGift`.
+export const GIFT_MANUAL_ORDER_PREFIX = 'gift-manual_';
+
+export function isManualGift(cert: { orderReference: string }): boolean {
+  return cert.orderReference.startsWith(GIFT_MANUAL_ORDER_PREFIX);
+}
+
+/// Чи продаються сертифікати на консультації на сайті (AppSetting, 1/0; рядка нема = ні).
+export const GIFT_CONSULTATIONS_ON_SITE_SETTING_KEY = 'giftConsultationsOnSite';
+
 /// Строк дії нових сертифікатів у місяцях. Адмін міняє в адмінці (AppSetting
 /// `giftValidityMonths`); значення фіксується в сертифікаті в момент купівлі.
 export const GIFT_VALIDITY_SETTING_KEY = 'giftValidityMonths';
-export const GIFT_VALIDITY_DEFAULT_MONTHS = 6;
+export const GIFT_VALIDITY_DEFAULT_MONTHS = 2;
 export const GIFT_VALIDITY_MIN_MONTHS = 1;
 export const GIFT_VALIDITY_MAX_MONTHS = 36;
 
@@ -107,10 +122,12 @@ export const GIFT_HOME_STRIP_SETTING_KEY = 'giftHomeStrip';
 
 /// На скільки днів наперед можна відкласти вручення отримувачу. Строк дії рахується від
 /// дня оплати, тому вручення не може зʼїсти його: після листа отримувачу має лишитись
-/// щонайменше стільки, скільки триває вікно нагадування.
+/// щонайменше стільки, скільки триває вікно нагадування. Місяць рахуємо найкоротшим (28
+/// днів): 31.01 + 1 міс. = 28.02, тобто строк у днях може бути меншим за N × 30.
+/// 1 міс. → 14 днів, 2 → 42, 3 і більше → 60.
 export const GIFT_DELIVER_MAX_DAYS = 60;
 export function giftMaxDeliverDays(validMonths: number): number {
-  return Math.max(1, Math.min(GIFT_DELIVER_MAX_DAYS, validMonths * 30 - GIFT_EXPIRY_REMINDER_DAYS));
+  return Math.max(1, Math.min(GIFT_DELIVER_MAX_DAYS, validMonths * 28 - GIFT_EXPIRY_REMINDER_DAYS));
 }
 
 /// Сьогоднішня дата в Києві як `YYYY-MM-DD` (+ зсув у днях) — межі поля «день вручення».
@@ -222,6 +239,32 @@ export function fillCountText(
 
 export function monthsWord(n: number): string {
   return pluralUk(n, 'місяць', 'місяці', 'місяців');
+}
+
+/// Родовий відмінок після «протягом»: 1 місяця · 2 місяців · 5 місяців · 21 місяця.
+export function monthsGenUk(n: number): string {
+  return pluralUk(n, 'місяця', 'місяців', 'місяців');
+}
+
+/// Рядок строку дії на PDF і в листах (замість старого «Дійсний до …»):
+///  - курси / пакет: «Активуйте сертифікат до ДД.ММ.РРРР — протягом N місяців після придбання»;
+///  - консультації: «Усі консультації потрібно використати до ДД.ММ.РРРР — протягом N місяців»
+///    (одна консультація — «Консультацію потрібно використати …»).
+/// Дата і N — із самого сертифіката. Строку ще нема (не оплачено) → ''.
+export function giftValidityLine(cert: {
+  kind: GiftKind | string;
+  expiresAt: Date | string | null;
+  validMonths: number;
+  consultationsCount?: number | null;
+}): string {
+  if (!cert.expiresAt) return '';
+  const date = formatGiftDate(cert.expiresAt);
+  const span = `протягом ${cert.validMonths} ${monthsGenUk(cert.validMonths)}`;
+  if (cert.kind === 'CONSULTATIONS') {
+    const lead = giftConsultationsCount(cert) === 1 ? 'Консультацію потрібно використати' : 'Усі консультації потрібно використати';
+    return `${lead} до ${date} — ${span}`;
+  }
+  return `Активуйте сертифікат до ${date} — ${span} після придбання`;
 }
 
 export function formatGiftDate(d: Date | string | null | undefined): string {

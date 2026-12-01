@@ -3,9 +3,8 @@ import crypto from 'crypto';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import prisma from '@/lib/prisma';
-import { isPromoWindowActive } from '@/lib/paymentPricing';
 import { notifyManagers, notifyManagersLowStock } from '@/lib/connectorNotifications';
-import { getConnectorPricing } from '@/lib/connectorPricing';
+import { priceConnectorOrder } from '@/lib/printProducts';
 import { getConnectorSalesState } from '@/lib/connectorSales';
 import { checkRateLimit } from '@/lib/ratelimit';
 import { reserveStock, OutOfStockError, releaseExpiredStockReservations, type StockCrossing } from '@/lib/printStock';
@@ -142,7 +141,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Товари каталогу: мають існувати, бути видимими і не на паузі (адмін проходить паузу,
-    // як і в Конектора). Ціна — лише з БД.
+    // як і в Конектора). Ціна — лише з БД (`priceConnectorOrder` нижче).
     const printProducts = printIds.length
       ? await prisma.printProduct.findMany({
           where: { id: { in: printIds }, active: true },
@@ -163,64 +162,35 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Промокод (категорійний для конектора) — серверна перевірка, задає фіксовану ціну гри.
-    let promoApplied = false;
-    let promoFixedPrice: number | null = null;
-    if (connectorQty > 0 && typeof promoCode === 'string' && promoCode.trim()) {
-      const cat = await prisma.categoryPromoOverride.findUnique({
-        where: { category: 'connector' },
-        select: {
-          promo1Code: true,
-          promo1Price: true,
-          promo1StartsAt: true,
-          promo1ExpiresAt: true,
-          promo2Code: true,
-          promo2Price: true,
-          promo2StartsAt: true,
-          promo2ExpiresAt: true,
-        },
-      });
-      const codeUpper = promoCode.trim().toUpperCase();
-      if (
-        cat?.promo1Code &&
-        cat.promo1Code === codeUpper &&
-        cat.promo1Price !== null &&
-        isPromoWindowActive(cat.promo1StartsAt, cat.promo1ExpiresAt)
-      ) {
-        promoApplied = true;
-        promoFixedPrice = Math.max(1, cat.promo1Price);
-      } else if (
-        cat?.promo2Code &&
-        cat.promo2Code === codeUpper &&
-        cat.promo2Price !== null &&
-        isPromoWindowActive(cat.promo2StartsAt, cat.promo2ExpiresAt)
-      ) {
-        promoApplied = true;
-        promoFixedPrice = Math.max(1, cat.promo2Price);
-      }
-    }
-
-    // Ціна гри резолвиться на сервері з БД (override з адмінки) — не довіряємо клієнту.
-    const pricing = await getConnectorPricing();
-    const baseGamePrice = isAdmin ? 1 : pricing.price;
-    const finalGamePrice = promoApplied ? promoFixedPrice! : baseGamePrice;
+    // Ціни й промокоди — лише з БД (адмінка «Курси»: рядок гри і рядок кожного товару),
+    // клієнту не довіряємо. Промокод перевіряється проти промокодів КОЖНОЇ позиції окремо
+    // (зі своїм вікном дії) і діє лише на ті позиції, чий це код; код, що не підходить
+    // жодній, ігнорується. Адмін/менеджер без промокоду платить 1 ₴ за одиницю.
+    const priced = await priceConnectorOrder({
+      connectorQty,
+      products: printProducts.map((p) => ({ ...p, quantity: wanted.get(p.id)! })),
+      promoCode,
+      staff: isAdmin,
+      connectorTitle: CONNECTOR_ITEM_TITLE,
+    });
+    const gameLine = priced.lines.find((l) => l.productId === null);
     /// Орієнтир доставки з НП — довідкове поле для менеджера, зберігаємо як прийшло
     /// (включно з адмін-тестом: менеджеру корисно бачити реальну оцінку). Колонка в БД —
     /// Int, тому дробовий Cost від НП округлюємо.
     const finalShippingCost = typeof shippingCost === 'number' ? Math.round(shippingCost) : 0;
-    /// Онлайн оплачується ТІЛЬКИ гра. Доставку покупець платить при отриманні за тарифом
-    /// Нової Пошти, тому в `amount` вона не входить — це ж значення бере
+    /// Онлайн оплачуються ЛИШЕ позиції (гра й товари). Доставку покупець платить при
+    /// отриманні за тарифом Нової Пошти, тому в `amount` вона не входить і промокод її не
+    /// чіпає (давня підказка «промокод обнуляє доставку» застаріла). Це ж значення бере
     /// `resolveServerPricing` як суму до оплати у WayForPay.
-    /// Сума = Σ (ціна позиції × кількість). Промокод Конектора задає ціну ОДНІЄЇ гри і на
-    /// товари каталогу не діє; адмін/менеджер платить 1 ₴ за кожну одиницю (тест флоу).
-    const orderItems: { productId: string | null; title: string; unitPrice: number; quantity: number }[] = [];
-    if (connectorQty > 0) {
-      orderItems.push({ productId: null, title: CONNECTOR_ITEM_TITLE, unitPrice: finalGamePrice, quantity: connectorQty });
-    }
-    for (const p of printProducts) {
-      orderItems.push({ productId: p.id, title: p.titleUk, unitPrice: isAdmin ? 1 : p.price, quantity: wanted.get(p.id)! });
-    }
-    const finalAmount = orderItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
+    /// Сума = Σ (фактична ціна одиниці позиції × кількість) — `priceOrderLines`.
+    /// `unitPrice` позиції — знімок фактичної ціни (після промокоду / адмін-тесту).
+    const orderItems = priced.lines.map((l) => ({
+      productId: l.productId,
+      title: l.title,
+      unitPrice: l.unitPrice,
+      quantity: l.quantity,
+    }));
+    const finalAmount = priced.amount;
 
     // orderReference генерується server-side щоб не довіряти клієнту
     const orderReference = `connector_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
@@ -256,7 +226,7 @@ export async function POST(req: NextRequest) {
             postOffice: postOfficeV,
             amount: finalAmount,
             /// Ціна однієї гри; null — у замовленні гри немає (лише товари каталогу).
-            gamePrice: connectorQty > 0 ? finalGamePrice : null,
+            gamePrice: gameLine ? gameLine.unitPrice : null,
             shippingCost: finalShippingCost,
             items: { create: orderItems },
             callMe: callMe || false,

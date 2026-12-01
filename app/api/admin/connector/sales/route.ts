@@ -33,7 +33,7 @@ export const maxDuration = 60;
 /// «знову в наявності»; якщо гра перейшла в «можна купити» (піднято залишок з 0 або знято
 /// паузу при залишку null/>0), а на неї чекають, — їм іде лист (`backInStockTrigger`).
 /// Змінено українські текст кнопки / пояснення паузи, а EN/PL порожні — лист «товар без
-/// перекладу» на `PRINT_NOTIFY_EMAILS`.
+/// перекладу» (`notifyStaff`, тема 'catalog'; нікого з темою — `PRINT_NOTIFY_EMAILS` / edu@).
 
 export async function GET(req: NextRequest) {
   if (!(await isAdmin(req))) {

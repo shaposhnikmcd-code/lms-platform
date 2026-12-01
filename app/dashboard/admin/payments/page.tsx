@@ -1,6 +1,6 @@
 import { orderItemsAdminLabel, isPlainConnectorOrder } from '@/lib/printOrderItems';
 import prisma from '@/lib/prisma';
-import { giftAdminLabel } from '@/lib/giftCertificateRules';
+import { giftAdminLabel, GIFT_MANUAL_ORDER_PREFIX } from '@/lib/giftCertificateRules';
 import PaymentsView, { type Row } from './_components/PaymentsView';
 import { pluralModules } from '@/lib/yearlyProgramModules';
 
@@ -54,7 +54,9 @@ export default async function AdminPayments() {
     }),
     prisma.coursePriceOverride.findMany({ select: { slug: true, price: true } }),
     // Подарункові сертифікати: гроші живуть у GiftCertificate (рядка Payment немає).
+    // Видані адміном вручну (`gift-manual_…`) — не продаж, у «Платежах» їх нема.
     prisma.giftCertificate.findMany({
+      where: { NOT: { orderReference: { startsWith: GIFT_MANUAL_ORDER_PREFIX } } },
       orderBy: { createdAt: 'desc' },
       take: MAX_ROWS,
       select: {

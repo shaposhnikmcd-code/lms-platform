@@ -7,7 +7,6 @@ import {
   describeMissingTranslations,
   ukTextsChanged,
   translationsGotWorse,
-  printNotifyEmails,
 } from './printTranslations';
 
 test('усе перекладено — нічого не бракує', () => {
@@ -61,10 +60,4 @@ test('переклади погіршились: стерли переклад �
   assert.equal(translationsGotWorse(partial, { ...partial, titleEn: 'A' }), false);
   assert.equal(translationsGotWorse(partial, { ...partial, descriptionEn: '' }), true);
   assert.equal(translationsGotWorse(null, { ...full, titleEn: '' }), false);
-});
-
-test('адресати: env через кому без дублів, без env — edu@', () => {
-  assert.deepEqual(printNotifyEmails('A@x.ua, b@x.ua ,a@x.ua,'), ['a@x.ua', 'b@x.ua']);
-  assert.deepEqual(printNotifyEmails(''), ['edu@uimp.com.ua']);
-  assert.deepEqual(printNotifyEmails(undefined), ['edu@uimp.com.ua']);
 });

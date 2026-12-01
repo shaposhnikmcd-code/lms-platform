@@ -1455,6 +1455,11 @@ model KonektorManager {
   enabled         Boolean  @default(true)
   notifyOnNew     Boolean  @default(true)
   notifyOnPaid    Boolean  @default(true)
+  /// Службові сповіщення поза замовленнями (`notifyStaff`, lib/staffNotifications.ts):
+  /// сертифікати (куплено на консультації, повернення коштів, доступ не видано) і
+  /// «товар без перекладу». Нікого з темою — лист на env/edu@ (запасний шлях).
+  notifyOnGifts   Boolean  @default(false)
+  notifyOnCatalog Boolean  @default(false)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 

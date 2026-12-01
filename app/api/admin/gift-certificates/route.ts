@@ -7,6 +7,8 @@ import {
   saveGiftConsultationPackages,
   setGiftConsultationsUsed,
   getGiftHomeStrip,
+  getGiftConsultationsOnSite,
+  issueGiftConsultationsManually,
   onGiftPaid,
   logGiftEvent,
   markGiftPaid,
@@ -20,7 +22,9 @@ import {
   GIFT_VALIDITY_MIN_MONTHS,
   GIFT_VALIDITY_MAX_MONTHS,
   GIFT_HOME_STRIP_SETTING_KEY,
+  GIFT_CONSULTATIONS_ON_SITE_SETTING_KEY,
   GIFT_NAME_MAX,
+  isManualGift,
   kyivDateOffset,
   addMonths,
 } from '@/lib/giftCertificateRules';
@@ -34,6 +38,10 @@ import { revalidatePath } from 'next/cache';
 ///   set_consultation_packages { packages: [{ count, price }] }
 ///                                      варіанти сертифіката на консультації (лише для нових покупок)
 ///   set_home_strip { on }              смужка про сертифікати на головній
+///   set_consultations_on_site { on }   продаж сертифікатів на консультації на сайті (/gift)
+///   issue_consultations { count, recipientName?, message?, note? }
+///                                      видати сертифікат на консультації вручну (не продаж,
+///                                      без листів); відповідь несе `issued: { id, code }`
 ///   change_recipient { id, email, name?, resend? }
 ///   set_deliver_at { id, date }        перенести день вручення отримувачу (YYYY-MM-DD)
 ///   resend { id, target: 'buyer' | 'recipient' | 'both' }
@@ -63,13 +71,14 @@ async function listAll() {
 }
 
 async function payload() {
-  const [certificates, validityMonths, consultationPackages, homeStrip] = await Promise.all([
+  const [certificates, validityMonths, consultationPackages, homeStrip, consultationsOnSite] = await Promise.all([
     listAll(),
     getGiftValidityMonths(),
     getGiftConsultationPackages(),
     getGiftHomeStrip(),
+    getGiftConsultationsOnSite(),
   ]);
-  return { certificates, settings: { validityMonths, consultationPackages, homeStrip } };
+  return { certificates, settings: { validityMonths, consultationPackages, homeStrip, consultationsOnSite } };
 }
 
 export async function GET(req: NextRequest) {
@@ -117,6 +126,34 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(await payload());
     }
 
+    if (action === 'set_consultations_on_site') {
+      const value = body.on === true ? 1 : 0;
+      await prisma.appSetting.upsert({
+        where: { key: GIFT_CONSULTATIONS_ON_SITE_SETTING_KEY },
+        create: { key: GIFT_CONSULTATIONS_ON_SITE_SETTING_KEY, value },
+        update: { value },
+      });
+      // /gift читає налаштування на кожен запит; головна й /consultations кешуються —
+      // смужка про сертифікати на них має змінитись одразу.
+      revalidateLocalized('/gift');
+      for (const route of ['/[locale]', '/[locale]/consultations']) {
+        try { revalidatePath(route, 'page'); } catch { /* маршрут ще не відвідували */ }
+      }
+      return NextResponse.json(await payload());
+    }
+
+    if (action === 'issue_consultations') {
+      const r = await issueGiftConsultationsManually({
+        count: body.count,
+        recipientName: body.recipientName,
+        message: body.message,
+        note: body.note,
+        actor,
+      });
+      if (!r.ok) return bad(r.error);
+      return NextResponse.json({ ...(await payload()), issued: { id: r.certificate.id, code: r.certificate.code } });
+    }
+
     const id = typeof body.id === 'string' ? body.id : '';
     const cert = id ? await prisma.giftCertificate.findUnique({ where: { id } }) : null;
     if (!cert) return bad('Сертифікат не знайдено', 404);
@@ -157,6 +194,7 @@ export async function POST(req: NextRequest) {
       if (cert.paymentStatus !== 'PAID' || cert.status === 'CANCELLED' || cert.status === 'PENDING') return bad('Надсилати можна лише оплачений чинний сертифікат');
       const target = body.target === 'buyer' ? 'buyer' : body.target === 'recipient' ? 'recipient' : undefined;
       if (target === 'recipient' && !cert.recipientEmail) return bad('У сертифіката немає пошти отримувача');
+      if (target !== 'recipient' && isManualGift(cert)) return bad('Сертифікат видано вручну — покупця немає, листа нікому надсилати');
       const r = await sendGiftEmails(cert, { only: target, actor });
       if (!r.ok) return bad(`Лист не надіслано: ${r.error ?? 'невідома помилка'}`, 502);
       return NextResponse.json(await payload());

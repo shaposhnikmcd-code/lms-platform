@@ -1,6 +1,7 @@
 /// Переклади товарів «Поліграфії» (і текстів паузи гри «Конектор») — чисті правила, без БД
 /// і без пошти: можна імпортувати в клієнтські компоненти (позначка «без перекладу» в адмінці).
-/// Відправка листа «товар без перекладу» — `sendMissingTranslationsEmail` у `lib/printStock.ts`.
+/// Відправка сповіщення «товар без перекладу» — `sendMissingTranslationsEmail` у `lib/printStock.ts`
+/// (через `notifyStaff`, тема 'catalog'; кому — `lib/staffNotificationRules.ts`).
 
 export type TranslatableField = "title" | "description" | "pausedLabel" | "pausedNote";
 
@@ -79,12 +80,4 @@ export function translationsGotWorse(before: TranslatableTexts | null, after: Tr
   const b = missingTranslations(before);
   const a = missingTranslations(after);
   return a.en.some((f) => !b.en.includes(f)) || a.pl.some((f) => !b.pl.includes(f));
-}
-
-/// Кому слати службові листи «Поліграфії»: env `PRINT_NOTIFY_EMAILS` (через кому), без нього —
-/// скринька підтримки. Той самий підхід, що й `GIFT_NOTIFY_EMAILS` у сертифікатах.
-export const PRINT_NOTIFY_FALLBACK_EMAIL = "edu@uimp.com.ua";
-export function printNotifyEmails(raw: string | undefined = process.env.PRINT_NOTIFY_EMAILS): string[] {
-  const list = (raw || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  return list.length ? [...new Set(list)] : [PRINT_NOTIFY_FALLBACK_EMAIL];
 }

@@ -13,7 +13,7 @@ import { PDFDocument, PDFFont, PDFPage, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import QRCode from 'qrcode';
 import { loadFont, loadPublicAsset } from '@/lib/certificates/fonts';
-import { formatGiftDate, giftConsultationsRightLine, giftConsultationsCount } from '@/lib/giftCertificateRules';
+import { giftConsultationsRightLine, giftConsultationsCount, giftValidityLine } from '@/lib/giftCertificateRules';
 
 export interface GiftPdfInput {
   kind: 'COURSES' | 'BUNDLE' | 'CONSULTATIONS';
@@ -27,6 +27,8 @@ export interface GiftPdfInput {
   recipientName?: string | null;
   message?: string | null;
   expiresAt: Date | null;
+  /// Строк дії в місяцях, зафіксований у сертифікаті, — для рядка «… протягом N місяців».
+  validMonths: number;
   /// Повна адреса сторінки активації (для QR). Для консультацій не використовується.
   activationUrl: string;
   /// Коротка адреса для тексту під QR, напр. `uimp.com.ua/gift`.
@@ -184,9 +186,14 @@ export async function generateGiftCertificatePdf(input: GiftPdfInput): Promise<U
     }
   }
 
-  // Низ: строк дії та спосіб скористатись.
+  // Низ: строк дії та спосіб скористатись. Рядок строку — той самий, що й у листах.
   const support = input.supportEmail ?? 'edu@uimp.com.ua';
-  const validLine = input.expiresAt ? `Дійсний до ${formatGiftDate(input.expiresAt)}` : '';
+  const validLine = giftValidityLine({
+    kind: input.kind,
+    expiresAt: input.expiresAt,
+    validMonths: input.validMonths,
+    consultationsCount: input.consultationsCount,
+  });
 
   if (isConsult) {
     if (validLine) centered(page, sans, validLine, 12, 96, GOLD_SOFT);

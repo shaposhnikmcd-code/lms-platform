@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { sendEmail, esc, appBaseUrl } from "@/lib/mailer";
 import { notifyManagersLowStock } from "@/lib/connectorNotifications";
+import { notifyStaff, tgEscape } from "@/lib/staffNotifications";
 import { CONNECTOR_SALES_SINGLETON_ID } from "@/lib/connectorSales";
 import { CONNECTOR_ITEM_KEY, CONNECTOR_ITEM_TITLE } from "@/lib/printOrderItems";
 import {
@@ -23,7 +24,6 @@ import {
   describeMissingTranslations,
   hasMissingTranslations,
   missingTranslations,
-  printNotifyEmails,
   ukTextsChanged,
   translationsGotWorse,
   type TranslatableTexts,
@@ -484,10 +484,13 @@ function missingTranslationsHtml(args: {
   </div>`;
 }
 
-/// Лист «товар без перекладу» на `PRINT_NOTIFY_EMAILS` (без env — edu@): лише коли
-/// збереження змінило українські тексти (або товар щойно створено, `before = null`) або
-/// погіршило повноту перекладів (стерли переклад), і бракує англійського чи польського перекладу. Не кидає — збій листа не ламає збереження.
-/// Повертає, чи лист пішов (або гард середовища його свідомо пропустив).
+/// Сповіщення «товар без перекладу» (лист + Telegram) через `notifyStaff`, тема 'catalog':
+/// менеджерам з увімкненим «Товари без перекладу» (вкладка «Менеджери»), а нікого — запасним
+/// шляхом на `PRINT_NOTIFY_EMAILS` (без env — edu@). Лише коли збереження змінило українські
+/// тексти (або товар щойно створено, `before = null`) або погіршило повноту перекладів
+/// (стерли переклад), і бракує англійського чи польського перекладу. Не кидає — збій
+/// сповіщення не ламає збереження. Повертає, чи все дійшло без помилок (пропуск гардом
+/// середовища — теж «дійшло»).
 export async function sendMissingTranslationsEmail(args: {
   title: string;
   before: TranslatableTexts | null;
@@ -498,21 +501,18 @@ export async function sendMissingTranslationsEmail(args: {
     const missing = missingTranslations(args.after);
     if (!hasMissingTranslations(missing)) return false;
     const missingLine = describeMissingTranslations(missing);
-    const html = missingTranslationsHtml({
-      title: args.title,
-      missingLine,
-      uk: args.after,
-      adminUrl: `${appBaseUrl()}/dashboard/admin/connector`,
+    const adminUrl = `${appBaseUrl()}/dashboard/admin/connector`;
+    const html = missingTranslationsHtml({ title: args.title, missingLine, uk: args.after, adminUrl });
+    const r = await notifyStaff("catalog", {
+      subject: `Поліграфія: товар без перекладу — ${args.title}`,
+      html,
+      telegramText: [
+        `🌐 <b>Товар без перекладу</b> — ${tgEscape(args.title)}`,
+        `Бракує: ${tgEscape(missingLine)}`,
+        `<a href="${tgEscape(adminUrl)}">Відкрити «Поліграфію» →</a>`,
+      ].join("\n"),
     });
-    let ok = true;
-    for (const to of printNotifyEmails()) {
-      const r = await sendEmail({ to, subject: `Поліграфія: товар без перекладу — ${args.title}`, html });
-      if (!r.ok) {
-        ok = false;
-        console.error("[printStock] missing-translations email failed:", to, r.error);
-      }
-    }
-    return ok;
+    return r.emailsFailed === 0 && r.telegramFailed === 0;
   } catch (e) {
     console.error("[printStock] sendMissingTranslationsEmail failed:", args.title, e);
     return false;

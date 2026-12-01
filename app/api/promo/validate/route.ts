@@ -4,6 +4,8 @@ import { checkRateLimit } from '@/lib/ratelimit';
 import { COURSES_BY_SLUG } from '@/lib/coursesCatalog';
 import { YEARLY_PROGRAM_CONFIG } from '@/lib/yearlyProgramConfig';
 import { isPromoWindowActive } from '@/lib/paymentPricing';
+import { getPrintItemPricingByKeys } from '@/lib/printProducts';
+import { promoPricesForItems } from '@/lib/printPricingRules';
 
 /// Якщо код збігся, але вікно дії ще не настало / вже минуло — повертаємо точне
 /// повідомлення замість generic "не знайдено", щоб користувач не плутався.
@@ -22,7 +24,7 @@ export async function POST(req: NextRequest) {
     const rl = await checkRateLimit(req, 'promo');
     if (!rl.ok) return rl.response!;
 
-    const { code, courseId } = await req.json();
+    const { code, courseId, items } = await req.json();
 
     if (!code) {
       return NextResponse.json({ valid: false, message: 'Промокод не вказано' });
@@ -30,6 +32,27 @@ export async function POST(req: NextRequest) {
 
     const upper = String(code).toUpperCase();
     const now = new Date();
+
+    // 0) Замовлення «Поліграфії» (форма /games і /links/connector): `items` — ключі позицій
+    // форми ('connector' / id товару). Код перевіряється проти промокодів кожної позиції тією ж
+    // функцією, що рахує суму в `POST /api/connector`; у відповіді — ціна одиниці по позиціях,
+    // на які він діє (`prices`), або причина відмови (`reason`). Без `items` — старий шлях нижче.
+    if (courseId === 'connector' && Array.isArray(items)) {
+      const keys = items.filter((k): k is string => typeof k === 'string' && k.length > 0 && k.length <= 64).slice(0, 30);
+      const pricing = await getPrintItemPricingByKeys(keys);
+      const { prices, reason } = promoPricesForItems(pricing, upper, now);
+      if (!reason) {
+        return NextResponse.json({
+          valid: true,
+          discountType: 'FIXED_PRICE',
+          prices,
+          ...(typeof prices.connector === 'number' ? { fixedPrice: prices.connector } : {}),
+        });
+      }
+      const message =
+        reason === 'not_started' ? 'Промокод ще не активний' : reason === 'expired' ? 'Промокод прострочений' : 'Промокод не знайдено';
+      return NextResponse.json({ valid: false, reason, message });
+    }
 
     // 1) Per-course override-промо: керується з /dashboard/admin/courses.
     // Той самий код може існувати на різних курсах із різними цінами; перевіряємо

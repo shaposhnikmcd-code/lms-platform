@@ -4,6 +4,7 @@ import { PSYCHOLOGY_COURSE } from "@/app/[locale]/courses/psychology-basics/conf
 import { MILITARY_PSYCHOLOGY_COURSE } from "@/app/[locale]/courses/military-psychology/config";
 import { syncCatalogCourses } from "@/lib/syncCatalogCourses";
 import { CONNECTOR_DEFAULT_PRICE } from "@/lib/connectorPricing";
+import { printPriceCategory } from "@/lib/printPricingRules";
 import { YEARLY_DEFAULT_PRICE, MONTHLY_DEFAULT_PRICE } from "@/lib/yearlyPricing";
 import { getYearlySendpulseCourseId } from "@/lib/yearlyProgramConfig";
 import CoursesView from "./_components/CoursesView";
@@ -18,11 +19,16 @@ const FALLBACK_OLD_PRICE: Record<string, number | null> = {
 export default async function AdminCourses() {
   await syncCatalogCourses();
 
-  const [overrides, dbCourses, categoryPromos, yearlySpCourseId] = await Promise.all([
+  const [overrides, dbCourses, categoryPromos, yearlySpCourseId, printProducts] = await Promise.all([
     prisma.coursePriceOverride.findMany(),
     prisma.course.findMany({ select: { slug: true, id: true, sendpulseCourseId: true } }),
     prisma.categoryPromoOverride.findMany(),
     getYearlySendpulseCourseId(prisma),
+    // Товари «Поліграфії» — і приховані теж: ціну й промокод можна підготувати до показу.
+    prisma.printProduct.findMany({
+      orderBy: [{ active: "desc" }, { sortOrder: "asc" }, { createdAt: "asc" }],
+      select: { id: true, titleUk: true, price: true, active: true },
+    }),
   ]);
   const overridesBySlug = new Map(overrides.map((o) => [o.slug, o]));
   const dbBySlug = new Map(dbCourses.map((c) => [c.slug ?? c.id, c]));
@@ -60,11 +66,13 @@ export default async function AdminCourses() {
     monthly: MONTHLY_DEFAULT_PRICE,
   };
   const buildCategoryRow = (
-    category: 'bundle' | 'connector' | 'yearly' | 'monthly',
+    category: string,
     titleUk: string,
     icon: string,
     accent: string,
     hint: string,
+    /// Запасна ціна (коли в записі ціни нема): дефолт із коду або початкова ціна товару.
+    defaultPrice: number | null,
   ) => {
     const p = promosByCategory.get(category);
     return {
@@ -73,7 +81,7 @@ export default async function AdminCourses() {
       icon,
       accent,
       hint,
-      defaultPrice: CATEGORY_DEFAULT_PRICE[category],
+      defaultPrice,
       price: p?.price ?? null,
       oldPrice: p?.oldPrice ?? null,
       promo1Code: p?.promo1Code ?? null,
@@ -89,10 +97,22 @@ export default async function AdminCourses() {
     };
   };
   const categoryRows = [
-    buildCategoryRow('yearly', 'Річна програма', '📅', '#9C6FB6', '(Річна підписка)'),
-    buildCategoryRow('monthly', 'Річна програма', '🔁', '#6FA8B6', '(Місячний платіж)'),
-    buildCategoryRow('connector', 'Гра Конектор', '🧩', '#7C9D7C', 'Промокод обнуляє доставку'),
-    buildCategoryRow('bundle', 'Пакети курсів', '📦', '#D4A843', 'Один промокод на всі пакети'),
+    buildCategoryRow('yearly', 'Річна програма', '📅', '#9C6FB6', '(Річна підписка)', CATEGORY_DEFAULT_PRICE.yearly),
+    buildCategoryRow('monthly', 'Річна програма', '🔁', '#6FA8B6', '(Місячний платіж)', CATEGORY_DEFAULT_PRICE.monthly),
+    // Доставка в онлайн-оплату не входить (платиться при отриманні), тож промокод діє лише на ціну.
+    buildCategoryRow('connector', 'Гра Конектор', '🧩', '#7C9D7C', 'Поліграфія · доставка при отриманні', CATEGORY_DEFAULT_PRICE.connector),
+    // Товари каталогу «Поліграфія»: той самий механізм, що й у гри (категорія `print:<id>`).
+    ...printProducts.map((pp) =>
+      buildCategoryRow(
+        printPriceCategory(pp.id),
+        pp.active ? pp.titleUk : `${pp.titleUk} (приховано)`,
+        '🛍',
+        '#7C9D7C',
+        pp.active ? 'Поліграфія · доставка при отриманні' : 'Поліграфія · прихований із сайту',
+        pp.price,
+      ),
+    ),
+    buildCategoryRow('bundle', 'Пакети курсів', '📦', '#D4A843', 'Один промокод на всі пакети', CATEGORY_DEFAULT_PRICE.bundle),
   ];
 
   return <CoursesView rows={rows} categoryRows={categoryRows} />;

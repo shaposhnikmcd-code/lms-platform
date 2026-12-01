@@ -4,8 +4,27 @@ import prisma from "@/lib/prisma";
 import { getAdminActor } from "@/lib/adminAuth";
 import { revalidateLocalized } from "@/lib/revalidatePaths";
 import type { AdminActor } from "@/lib/adminAuth";
+import { printProductIdFromCategory } from "@/lib/printPricingRules";
+import { PRINT_PRICE_MAX } from "@/lib/printProducts";
 
 const ALLOWED_CATEGORIES = new Set(["bundle", "connector", "yearly", "monthly"]);
+
+/// Категорія з URL: фіксовані вище або `print:<id>` — товар каталогу «Поліграфія» (його ціна,
+/// стара ціна й промокоди живуть тут само, як у гри). Товар має існувати (і прихований теж).
+/// Двокрапку клієнт кодує в URL; якщо Next віддав параметр незакодованим — decode нічого не змінить.
+async function resolveCategory(raw: string): Promise<string | null> {
+  let category = raw;
+  try {
+    category = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  if (ALLOWED_CATEGORIES.has(category)) return category;
+  const productId = printProductIdFromCategory(category);
+  if (!productId) return null;
+  const product = await prisma.printProduct.findUnique({ where: { id: productId }, select: { id: true } });
+  return product ? category : null;
+}
 
 type ChangesMap = Record<string, { old: unknown; new: unknown }>;
 
@@ -84,6 +103,8 @@ function revalidateForCategory(category: string) {
     revalidateLocalized("/links/connector");
   } else if (category === "yearly" || category === "monthly") {
     revalidateLocalized("/yearly-program");
+  } else if (printProductIdFromCategory(category)) {
+    revalidateLocalized("/games");
   }
 }
 
@@ -151,8 +172,8 @@ export async function PATCH(
     return NextResponse.json({ error: "Немає доступу" }, { status: 403 });
   }
 
-  const { category } = await params;
-  if (!ALLOWED_CATEGORIES.has(category)) {
+  const category = await resolveCategory((await params).category);
+  if (!category) {
     return NextResponse.json({ error: "Невідома категорія" }, { status: 400 });
   }
 
@@ -198,6 +219,10 @@ export async function PATCH(
   }
   const finalPrice = priceParsed as number | null;
   const finalOldPrice = oldPriceParsed as number | null;
+  // Товар каталогу: та сама межа ціни, що й при створенні товару (0 ₴ = замовлення на 0 ₴).
+  if (printProductIdFromCategory(category) && finalPrice !== null && (finalPrice < 1 || finalPrice > PRINT_PRICE_MAX)) {
+    return NextResponse.json({ error: `Ціна товару — ціле число від 1 до ${PRINT_PRICE_MAX} ₴` }, { status: 400 });
+  }
 
   const allEmpty =
     slotIsEmpty(slot1) &&
@@ -269,8 +294,8 @@ export async function DELETE(
     return NextResponse.json({ error: "Немає доступу" }, { status: 403 });
   }
 
-  const { category } = await params;
-  if (!ALLOWED_CATEGORIES.has(category)) {
+  const category = await resolveCategory((await params).category);
+  if (!category) {
     return NextResponse.json({ error: "Невідома категорія" }, { status: 400 });
   }
 

@@ -300,10 +300,11 @@
   "GiftStrip": {
     "homeTitle": "Bon podarunkowy",
     "homeText": "Podaruj bliskiej osobie kurs, pakiet kursów lub konsultacje z psychologiem Instytutu.",
+    "homeTextCourses": "Podaruj bliskiej osobie kurs online lub pakiet kursów Instytutu.",
     "coursesTitle": "Bon podarunkowy",
     "coursesText": "Podaruj bliskiej osobie kurs lub pakiet kursów — bon przyjdzie na e-mail od razu po opłaceniu.",
     "consultationsTitle": "Bon podarunkowy na konsultacje",
-    "consultationsText": "Trzy konsultacje z psychologiem Instytutu — w prezencie dla bliskiej osoby.",
+    "consultationsText": "Konsultacje z psychologiem Instytutu — w prezencie dla bliskiej osoby.",
     "cta": "Wybierz prezent"
   },
   "PurchaseModal": {

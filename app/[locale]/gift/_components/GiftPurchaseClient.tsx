@@ -27,6 +27,9 @@ interface Props {
   maxDeliverDays: number;
   /// Варіанти сертифіката на консультації (кількість + ціна) — задає адмін; щонайменше один.
   consultationPackages: GiftConsultationPackage[];
+  /// Чи продаються консультації на сайті (перемикач в адмінці). Ні — нема ні картки, ні
+  /// вкладки, а тексти сторінки — без згадки про консультації (`t.noConsultations`).
+  consultationsOnSite: boolean;
   initialConsultations: number;
   initialKind: GiftKind;
   initialCourse: string | null;
@@ -98,7 +101,7 @@ const Icon = {
 };
 
 export default function GiftPurchaseClient({
-  content: t, locale, courses, bundles, validityMonths, maxDeliverDays, consultationPackages, initialConsultations, initialKind, initialCourse, initialBundle,
+  content: t, locale, courses, bundles, validityMonths, maxDeliverDays, consultationPackages, consultationsOnSite, initialConsultations, initialKind, initialCourse, initialBundle,
 }: Props) {
   const router = useRouter();
   const [kind, setKind] = useState<GiftKind>(initialKind);
@@ -300,17 +303,21 @@ export default function GiftPurchaseClient({
     ...(bundles.length > 0
       ? [{ k: 'BUNDLE' as GiftKind, title: t.kindBundleTitle, text: t.kindBundleText, meta: t.kindBundleMeta.replace('{n}', String(bundles.length)), price: from(minBundle), icon: Icon.stack }]
       : []),
-    {
-      k: 'CONSULTATIONS',
-      title: t.kindConsultTitle,
-      text: consultMany ? t.kindConsultTextMany : consultText(t.kindConsultText, consultMin.count),
-      meta: consultMany
-        ? consultText(t.kindConsultMetaRange, consultMax.count).replace('{min}', String(consultMin.count)).replace('{max}', String(consultMax.count))
-        : consultText(t.kindConsultMeta, consultMin.count),
-      price: consultMany ? from(minConsult) : money(consultMin.price),
-      icon: Icon.talk,
-    },
+    ...(consultationsOnSite
+      ? [{
+          k: 'CONSULTATIONS' as GiftKind,
+          title: t.kindConsultTitle,
+          text: consultMany ? t.kindConsultTextMany : consultText(t.kindConsultText, consultMin.count),
+          meta: consultMany
+            ? consultText(t.kindConsultMetaRange, consultMax.count).replace('{min}', String(consultMin.count)).replace('{max}', String(consultMax.count))
+            : consultText(t.kindConsultMeta, consultMin.count),
+          price: consultMany ? from(minConsult) : money(consultMin.price),
+          icon: Icon.talk,
+        }]
+      : []),
   ];
+  /// Тексти, що згадують консультації поза вкладкою: без продажу консультацій — інші.
+  const copy = consultationsOnSite ? t : { ...t, ...t.noConsultations };
   /// Середня з трьох карток — темна; коли пакетів немає і карток дві, обидві світлі.
   const darkIndex = kinds.length === 3 ? 1 : -1;
 
@@ -332,7 +339,7 @@ export default function GiftPurchaseClient({
             <h1 className="mt-6 text-[clamp(42px,6vw,82px)] leading-[0.98]" style={{ color: '#FAF6F0', fontFamily: SERIF }}>
               {titleBefore}<em className="italic" style={{ color: GOLD_SOFT }}>{titleEm}</em>{titleAfter}
             </h1>
-            <p className="mt-6 text-[18px] sm:text-[19px] leading-relaxed max-w-[540px]" style={{ color: '#D5DDD8' }}>{t.heroLead}</p>
+            <p className="mt-6 text-[18px] sm:text-[19px] leading-relaxed max-w-[540px]" style={{ color: '#D5DDD8' }}>{copy.heroLead}</p>
             {t.languageNote && <p className="mt-3 text-sm max-w-[540px]" style={{ color: '#B9C6BF' }}>{t.languageNote}</p>}
             <div className="mt-9 flex flex-wrap gap-3.5">
               <button type="button" onClick={() => scrollTo('gift-builder')}
@@ -368,7 +375,7 @@ export default function GiftPurchaseClient({
       <section className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-16 sm:pt-24">
         <div className="flex flex-wrap items-end justify-between gap-5">
           <h2 className={h2} style={{ fontFamily: SERIF }}>{t.kindsTitle}</h2>
-          <p className="text-base leading-relaxed text-[#47594F] max-w-[440px]">{t.kindsLead}</p>
+          <p className="text-base leading-relaxed text-[#47594F] max-w-[440px]">{copy.kindsLead}</p>
         </div>
         <div className="mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
           {kinds.map((kd, i) => {
@@ -394,7 +401,7 @@ export default function GiftPurchaseClient({
       {/* Як це працює */}
       <section className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-16 sm:pt-20">
         <ol className="grid gap-10 md:grid-cols-3">
-          {[[t.how1Title, t.how1Text], [t.how2Title, t.how2Text], [t.how3Title, t.how3Text]].map(([title, text], i) => (
+          {[[t.how1Title, copy.how1Text], [t.how2Title, t.how2Text], [t.how3Title, t.how3Text]].map(([title, text], i) => (
             <li key={title} className="border-t border-[#1C3A2E] pt-5">
               <span className="block text-[66px] leading-none" style={{ fontFamily: SERIF, color: '#B8891F' }}>0{i + 1}</span>
               <span className="mt-4 block text-xl font-bold text-[#1C3A2E]">{title}</span>
@@ -417,7 +424,7 @@ export default function GiftPurchaseClient({
               <div className="inline-flex flex-wrap gap-1.5 rounded-[14px] bg-[#F4EEE3] p-1.5 mb-5">
                 <button type="button" className={tabBtn(kind === 'COURSES')} aria-pressed={kind === 'COURSES'} onClick={() => setKind('COURSES')}>{t.tabCourses}</button>
                 {bundles.length > 0 && <button type="button" className={tabBtn(kind === 'BUNDLE')} aria-pressed={kind === 'BUNDLE'} onClick={() => setKind('BUNDLE')}>{t.tabBundle}</button>}
-                <button type="button" className={tabBtn(kind === 'CONSULTATIONS')} aria-pressed={kind === 'CONSULTATIONS'} onClick={() => setKind('CONSULTATIONS')}>{t.tabConsultations}</button>
+                {consultationsOnSite && <button type="button" className={tabBtn(kind === 'CONSULTATIONS')} aria-pressed={kind === 'CONSULTATIONS'} onClick={() => setKind('CONSULTATIONS')}>{t.tabConsultations}</button>}
               </div>
 
               {kind === 'COURSES' && (

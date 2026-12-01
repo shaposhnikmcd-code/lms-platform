@@ -96,6 +96,16 @@ interface FormLabels {
   nameFullError: string;
   itemsTitle?: string;
   itemsEmpty?: string;
+  promoLabel?: string;
+  promoPlaceholder?: string;
+  promoApply?: string;
+  promoReset?: string;
+  promoAppliedTo?: string;
+  promoNotForChosen?: string;
+  promoNotFound?: string;
+  promoNotStarted?: string;
+  promoExpired?: string;
+  promoCheckError?: string;
 }
 
 interface Content {
@@ -228,7 +238,7 @@ export default function GamesPageClient({ content: c, currency, price, oldPrice,
   };
   const productItems: ShelfItem[] = products.map((p) => ({
     key: p.id, anchor: `product-${p.slug}`, title: p.title, short: firstParagraph(p.description),
-    price: p.price, oldPrice: null, images: p.images, paused: p.paused, pausedLabel: p.pausedLabel, pausedNote: p.pausedNote,
+    price: p.price, oldPrice: p.oldPrice !== null ? String(p.oldPrice) : null, images: p.images, paused: p.paused, pausedLabel: p.pausedLabel, pausedNote: p.pausedNote,
     stock: p.stock, unavailable: p.paused || p.stock === 0,
   }));
   /// Порядок стабільний у будь-якому стані: гра перша, далі товари за sortOrder (так їх віддає сервер).

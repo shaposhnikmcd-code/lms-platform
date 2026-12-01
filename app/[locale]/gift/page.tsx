@@ -4,7 +4,7 @@ import { buildPageMetadata } from '@/lib/seo';
 import { getTranslatedContent } from '@/lib/translate';
 import { COURSES_CATALOG } from '@/lib/coursesCatalog';
 import { getEffectiveCoursePrices } from '@/lib/coursePrice';
-import { getGiftValidityMonths, getGiftConsultationPackages, courseTitle } from '@/lib/giftCertificates';
+import { getGiftValidityMonths, getGiftConsultationPackages, getGiftConsultationsOnSite, courseTitle } from '@/lib/giftCertificates';
 import { giftContent } from './_content/uk';
 import { giftMaxDeliverDays } from '@/lib/giftCertificateRules';
 import GiftPurchaseClient from './_components/GiftPurchaseClient';
@@ -14,13 +14,19 @@ const getContent = getTranslatedContent(giftContent, 'gift-page', {
   pl: () => import('./_content/pl').then((m) => m.default),
 });
 
-// Ціни курсів і пакетів, строк дії й варіанти консультацій читаються з БД на кожен запит.
+// Ціни курсів і пакетів, строк дії, варіанти консультацій і перемикач їх продажу
+// читаються з БД на кожен запит — зміна в адмінці діє одразу, без передеплою.
 export const revalidate = 0;
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
   const { locale } = await params;
-  const c = await getContent(locale);
-  return buildPageMetadata({ locale, path: '/gift', title: c.metaTitle, description: c.metaDescription });
+  const [c, consultationsOnSite] = await Promise.all([getContent(locale), getGiftConsultationsOnSite()]);
+  return buildPageMetadata({
+    locale,
+    path: '/gift',
+    title: c.metaTitle,
+    description: consultationsOnSite ? c.metaDescription : c.noConsultations.metaDescription,
+  });
 }
 
 export default async function GiftPage({
@@ -33,7 +39,7 @@ export default async function GiftPage({
   const { locale } = await params;
   const sp = await searchParams;
   const content = await getContent(locale);
-  const [prices, bundles, validityMonths, consultationPackages] = await Promise.all([
+  const [prices, bundles, validityMonths, consultationPackages, consultationsOnSite] = await Promise.all([
     getEffectiveCoursePrices(),
     prisma.bundle.findMany({
       where: { published: true, suspendedAt: null },
@@ -42,6 +48,7 @@ export default async function GiftPage({
     }),
     getGiftValidityMonths(),
     getGiftConsultationPackages(),
+    getGiftConsultationsOnSite(),
   ]);
 
   const courses = COURSES_CATALOG.map((c) => ({ slug: c.slug, title: c.titleUk, price: prices.get(c.slug) ?? c.price, icon: c.icon }))
@@ -56,7 +63,8 @@ export default async function GiftPage({
       choiceCount: b.type === 'CHOICE_FREE' ? b.freeCount : 0,
     }));
 
-  const initialKind = sp.kind === 'consultations' ? 'CONSULTATIONS' : sp.bundle ? 'BUNDLE' : 'COURSES';
+  // Продаж консультацій вимкнено — `?kind=consultations` відкриває курси.
+  const initialKind = sp.kind === 'consultations' && consultationsOnSite ? 'CONSULTATIONS' : sp.bundle ? 'BUNDLE' : 'COURSES';
   // Обраний варіант консультацій: `?count=N`, якщо такий є; інакше перший (найменший).
   const wantedCount = Number(sp.count);
   const initialConsultations = consultationPackages.find((p) => p.count === wantedCount)?.count ?? consultationPackages[0].count;
@@ -70,6 +78,7 @@ export default async function GiftPage({
       validityMonths={validityMonths}
       maxDeliverDays={giftMaxDeliverDays(validityMonths)}
       consultationPackages={consultationPackages}
+      consultationsOnSite={consultationsOnSite}
       initialConsultations={initialConsultations}
       initialKind={initialKind}
       initialCourse={sp.course && courses.some((c) => c.slug === sp.course) ? sp.course : null}
