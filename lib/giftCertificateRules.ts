@@ -104,6 +104,21 @@ export function giftConsultationsLabel(n: number): string {
   return `${n} ${pluralUk(n, ...CONSULTATIONS_FORMS_UK)} з психологом`;
 }
 
+const COUNT_WORDS_FEM_UK = [
+  'Одна', 'Дві', 'Три', 'Чотири', 'П’ять', 'Шість', 'Сім', 'Вісім', 'Дев’ять', 'Десять',
+  'Одинадцять', 'Дванадцять', 'Тринадцять', 'Чотирнадцять', 'П’ятнадцять',
+  'Шістнадцять', 'Сімнадцять', 'Вісімнадцять', 'Дев’ятнадцять', 'Двадцять',
+] as const;
+
+/// Заголовок PDF сертифіката на консультації — число СЛОВОМ («Три консультації з психологом»):
+/// цифра 3 шрифтом заголовка (Cormorant, мінускульні цифри) читається як літера «з».
+/// Поза 1…20 — цифрою, як `giftConsultationsLabel`.
+export function giftConsultationsPdfTitle(n: number): string {
+  const word = Number.isInteger(n) ? COUNT_WORDS_FEM_UK[n - 1] : undefined;
+  if (!word) return giftConsultationsLabel(n);
+  return `${word} ${pluralUk(n, ...CONSULTATIONS_FORMS_UK)} з психологом`;
+}
+
 /// Назва-знімок нового сертифіката (`GiftCertificate.title`): «Сертифікат на 5 консультацій з психологом».
 export function giftConsultationsTitle(n: number): string {
   return `Сертифікат на ${n} ${consultationsAccUk(n)} з психологом`;

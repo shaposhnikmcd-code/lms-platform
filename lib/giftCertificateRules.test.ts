@@ -10,6 +10,7 @@ import {
   resolveConsultationPackages,
   giftConsultationsCount,
   giftConsultationsLabel,
+  giftConsultationsPdfTitle,
   giftConsultationsTitle,
   giftConsultationsRightLine,
   giftAdminLabel,
@@ -160,6 +161,11 @@ test('uk: назви й рядки сертифіката з правильни�
   assert.equal(giftConsultationsLabel(1), '1 консультація з психологом');
   assert.equal(giftConsultationsLabel(3), '3 консультації з психологом');
   assert.equal(giftConsultationsLabel(5), '5 консультацій з психологом');
+  assert.equal(giftConsultationsPdfTitle(1), 'Одна консультація з психологом');
+  assert.equal(giftConsultationsPdfTitle(3), 'Три консультації з психологом');
+  assert.equal(giftConsultationsPdfTitle(5), 'П’ять консультацій з психологом');
+  assert.equal(giftConsultationsPdfTitle(20), 'Двадцять консультацій з психологом');
+  assert.equal(giftConsultationsPdfTitle(21), '21 консультація з психологом');
   assert.equal(giftConsultationsTitle(1), 'Сертифікат на 1 консультацію з психологом');
   assert.equal(giftConsultationsTitle(3), 'Сертифікат на 3 консультації з психологом');
   assert.equal(giftConsultationsTitle(12), 'Сертифікат на 12 консультацій з психологом');

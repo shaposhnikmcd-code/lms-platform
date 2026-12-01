@@ -53,7 +53,7 @@ import {
   validateConsultationPackages,
   resolveConsultationPackages,
   giftConsultationsCount,
-  giftConsultationsLabel,
+  giftConsultationsPdfTitle,
   giftConsultationsTitle,
   giftConsultationsRightLine,
   consultationsAccUk,
@@ -535,7 +535,7 @@ export async function buildGiftPdf(cert: GiftCertificate): Promise<Uint8Array> {
     kind: cert.kind,
     code: cert.code,
     // Під заголовком «Подарунковий сертифікат» слово «сертифікат» удруге не пишемо.
-    title: cert.kind === 'CONSULTATIONS' ? giftConsultationsLabel(giftConsultationsCount(cert)) : cert.kind === 'COURSES' && cert.courseSlugs.length > 1 ? `${cert.courseSlugs.length} ${pluralUk(cert.courseSlugs.length, 'онлайн-курс', 'онлайн-курси', 'онлайн-курсів')} Інституту` : cert.title,
+    title: cert.kind === 'CONSULTATIONS' ? giftConsultationsPdfTitle(giftConsultationsCount(cert)) : cert.kind === 'COURSES' && cert.courseSlugs.length > 1 ? `${cert.courseSlugs.length} ${pluralUk(cert.courseSlugs.length, 'онлайн-курс', 'онлайн-курси', 'онлайн-курсів')} Інституту` : cert.title,
     lines,
     consultationsCount: cert.kind === 'CONSULTATIONS' ? giftConsultationsCount(cert) : undefined,
     recipientName: cert.recipientName,
