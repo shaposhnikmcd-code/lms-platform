@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { HiOutlineChevronDown, HiOutlineChevronRight, HiOutlineArrowDownTray } from 'react-icons/hi2';
+import { HiOutlineChevronDown, HiOutlineChevronRight, HiOutlineArrowDownTray, HiOutlinePlus, HiOutlineXMark } from 'react-icons/hi2';
 import { useAdminTheme, type Theme } from '../../_components/adminTheme';
 import { AdminShell, AdminPanel } from '../../_components/AdminShell';
 import {
@@ -155,6 +155,9 @@ export default function GiftCertificatesView({ initialSearch = '' }: { initialSe
   const [openId, setOpenId] = useState<string | null>(null);
   const [monthsDraft, setMonthsDraft] = useState('');
   const [packagesDraft, setPackagesDraft] = useState<PackageDraft[]>([]);
+  /// Ручна видача: смуга з формою під рядком фільтрів і рядок «відкрийте PDF» після створення.
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [issuedCode, setIssuedCode] = useState<string | null>(null);
 
   const apply = useCallback((p: Payload) => {
     setData(p);
@@ -270,86 +273,80 @@ export default function GiftCertificatesView({ initialSearch = '' }: { initialSe
         <AdminPanel theme={theme} padding="p-6"><p className={`text-sm ${muted}`}>Завантаження…</p></AdminPanel>
       ) : (
         <>
-          {/* Налаштування */}
-          <AdminPanel theme={theme} padding="px-4 py-3" className="mb-5">
-            <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
-              <div>
-                <label className={labelCls}>Строк дії нових сертифікатів, міс.</label>
-                <div className="flex items-center gap-2">
-                  <input aria-label="Строк дії, місяців" inputMode="numeric" className={`${inputCls} w-20 tabular-nums`} value={monthsDraft}
-                    onChange={(e) => setMonthsDraft(e.target.value.replace(/[^\d]/g, ''))} />
-                  <button type="button" className={btn} disabled={busy || monthsDraft === String(data.settings.validityMonths) || !monthsDraft}
-                    onClick={() => act({ action: 'set_validity', months: Number(monthsDraft) }, 'Строк дії для нових сертифікатів збережено. Уже видані не змінились.')}>
-                    Зберегти
-                  </button>
-                </div>
+          {/* Налаштування — одна компактна панель */}
+          <AdminPanel theme={theme} padding="px-4 py-2.5" className="mb-4">
+            <div data-gift-settings className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px]">
+              <div className="flex items-center gap-2">
+                <label htmlFor="gift-validity-months" className={`whitespace-nowrap ${strong}`}>Строк дії нових, міс.</label>
+                <input id="gift-validity-months" aria-label="Строк дії, місяців" inputMode="numeric" className={`${inputCls} w-12 text-center tabular-nums`} value={monthsDraft}
+                  onChange={(e) => setMonthsDraft(e.target.value.replace(/[^\d]/g, ''))} />
+                <button type="button" className={btn} disabled={busy || monthsDraft === String(data.settings.validityMonths) || !monthsDraft}
+                  onClick={() => act({ action: 'set_validity', months: Number(monthsDraft) }, 'Строк дії для нових сертифікатів збережено. Уже видані не змінились.')}>
+                  Зберегти
+                </button>
               </div>
-              <label className={`flex items-center gap-2 text-[12.5px] cursor-pointer ${strong}`}>
+              <span aria-hidden="true" className={`hidden sm:block h-5 w-px ${dark ? 'bg-white/[0.08]' : 'bg-stone-300/70'}`} />
+              <label className={`flex items-center gap-2 cursor-pointer whitespace-nowrap ${strong}`} title="Смужка про подарункові сертифікати на головній сторінці сайту">
                 <input type="checkbox" className="w-4 h-4 accent-amber-600" checked={data.settings.homeStrip} disabled={busy}
                   onChange={(e) => act({ action: 'set_home_strip', on: e.target.checked }, e.target.checked ? 'Смужку про сертифікати на головній увімкнено.' : 'Смужку на головній прибрано.')} />
-                Показувати сертифікати на головній
+                Показувати на головній
               </label>
-              <p className={`text-[11px] max-w-md ${muted}`}>
-                Зараз новий сертифікат діє {data.settings.validityMonths} {monthsWord(data.settings.validityMonths)} від дня оплати — це число показується і на сайті.
-                Зміна діє лише на сертифікати, куплені після неї.
-              </p>
-              <div className={`ml-auto text-[12px] tabular-nums ${muted}`}>
+              <label className={`flex items-center gap-2 cursor-pointer whitespace-nowrap ${strong}`}
+                title={data.settings.consultationsOnSite
+                  ? 'Покупець бачить варіанти консультацій на сторінці «Подарувати». Зміни діють лише на нові покупки.'
+                  : 'Зараз на сторінці «Подарувати» консультацій немає. Варіанти запрацюють, щойно продаж увімкнуть.'}>
+                <input type="checkbox" className="w-4 h-4 accent-amber-600" checked={data.settings.consultationsOnSite} disabled={busy} data-gift-consult-on-site
+                  onChange={(e) => act({ action: 'set_consultations_on_site', on: e.target.checked }, e.target.checked ? 'Сертифікати на консультації знову продаються на сайті.' : 'Продаж сертифікатів на консультації на сайті вимкнено.')} />
+                Продавати консультації на сайті
+              </label>
+              <div className={`ml-auto text-[12px] tabular-nums ${muted}`} data-gift-summary>
                 Оплачено: <b className={strong}>{counts.total}</b> · дійсних: <b className={strong}>{counts.active}</b> · використано: <b className={strong}>{counts.redeemed}</b> · на суму <b className={strong}>{counts.revenue.toLocaleString('uk-UA')} ₴</b>
                 {counts.manual > 0 && <> · видано вручну: <b className={strong}>{counts.manual}</b></>}
               </div>
             </div>
-          </AdminPanel>
+            <p className={`mt-1 text-[11px] ${muted}`}>
+              Новий сертифікат діє {data.settings.validityMonths} {monthsWord(data.settings.validityMonths)} від дня оплати — це число показується і на сайті; зміна стосується лише нових.
+            </p>
 
-          {/* Варіанти сертифіката на консультації */}
-          <AdminPanel theme={theme} padding="px-4 py-3" className="mb-5">
-            <section data-gift-consult-packages>
-              <h2 className={`text-[13px] font-semibold ${strong}`}>Сертифікати на консультації</h2>
-              <label className={`mt-2 flex items-center gap-2 text-[12.5px] cursor-pointer ${strong}`}>
-                <input type="checkbox" className="w-4 h-4 accent-amber-600" checked={data.settings.consultationsOnSite} disabled={busy} data-gift-consult-on-site
-                  onChange={(e) => act({ action: 'set_consultations_on_site', on: e.target.checked }, e.target.checked ? 'Сертифікати на консультації знову продаються на сайті.' : 'Продаж сертифікатів на консультації на сайті вимкнено.')} />
-                Продавати сертифікати на консультації на сайті
-              </label>
-              <p className={`mt-0.5 mb-3 text-[11px] ${muted}`}>
-                {data.settings.consultationsOnSite
-                  ? 'Покупець бачить ці варіанти на сторінці «Подарувати». Зміни діють лише на нові покупки.'
-                  : 'Зараз на сторінці «Подарувати» консультацій немає. Варіанти нижче запрацюють, щойно продаж увімкнуть.'}
-              </p>
-              <div className="space-y-2">
-                <div className="grid grid-cols-[13rem_7rem_auto] items-end gap-3">
-                  <label className={labelCls}>Кількість консультацій</label>
-                  <label className={labelCls}>Ціна, ₴</label>
-                  <span aria-hidden="true" />
-                </div>
+            {/* Варіанти «кількість + ціна» — лише коли консультації продаються на сайті */}
+            {data.settings.consultationsOnSite && (
+              <div data-gift-consult-packages
+                className={`mt-2 pt-2 border-t flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[12px] ${dark ? 'border-white/[0.06]' : 'border-stone-300/40'}`}>
+                <span className={`whitespace-nowrap ${strong}`}>Варіанти консультацій:</span>
                 {packagesDraft.map((d) => (
-                  <div key={d.key} className="grid grid-cols-[13rem_7rem_auto] items-center gap-3" data-gift-consult-package-row>
-                    <input aria-label="Кількість консультацій" inputMode="numeric" className={`${inputCls} w-full tabular-nums`} value={d.count}
+                  <div key={d.key} data-gift-consult-package-row
+                    className={`inline-flex items-center gap-1 rounded-lg border pl-1 pr-0.5 py-0.5 ${dark ? 'border-white/[0.08] bg-white/[0.02]' : 'border-stone-300/60 bg-white/50'}`}>
+                    <input aria-label="Кількість консультацій" title="Кількість консультацій" inputMode="numeric"
+                      className={`${inputCls} !px-1.5 !py-1 w-10 text-center tabular-nums`} value={d.count}
                       onChange={(e) => setDraft(d.key, 'count', e.target.value)} />
-                    <input aria-label="Ціна, ₴" inputMode="numeric" className={`${inputCls} w-full tabular-nums`} value={d.price}
+                    <span className={muted}>конс. ×</span>
+                    <input aria-label="Ціна, ₴" title="Ціна, ₴" inputMode="numeric"
+                      className={`${inputCls} !px-1.5 !py-1 w-16 text-right tabular-nums`} value={d.price}
                       onChange={(e) => setDraft(d.key, 'price', e.target.value)} />
-                    <div>
-                      <button type="button" className={btn} disabled={busy || packagesDraft.length <= 1}
-                        title={packagesDraft.length <= 1 ? 'Останній варіант видалити не можна' : 'Видалити варіант'}
-                        onClick={() => setPackagesDraft((prev) => prev.filter((x) => x.key !== d.key))}>
-                        Видалити
-                      </button>
-                    </div>
+                    <span className={muted}>₴</span>
+                    <button type="button" disabled={busy || packagesDraft.length <= 1}
+                      aria-label="Видалити варіант"
+                      title={packagesDraft.length <= 1 ? 'Останній варіант видалити не можна' : 'Видалити варіант'}
+                      className={`ml-0.5 inline-flex items-center justify-center w-6 h-6 rounded-md transition-colors disabled:opacity-30 ${
+                        dark ? 'text-slate-400 hover:bg-rose-500/15 hover:text-rose-300' : 'text-stone-500 hover:bg-rose-50 hover:text-rose-700'
+                      }`}
+                      onClick={() => setPackagesDraft((prev) => prev.filter((x) => x.key !== d.key))}>
+                      <HiOutlineXMark />
+                    </button>
                   </div>
                 ))}
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button type="button" className={btn} disabled={busy || packagesDraft.length >= GIFT_CONSULTATIONS_MAX_PACKAGES}
                   onClick={() => setPackagesDraft((prev) => [...prev, { key: ++draftKey, count: '', price: '' }])}>
-                  Додати варіант
+                  <HiOutlinePlus /> Додати варіант
                 </button>
                 <button type="button" className={btn} disabled={busy || !packagesCheck.ok || !packagesChanged}
+                  title="Зміни діють лише на нові покупки"
                   onClick={() => act({ action: 'set_consultation_packages', packages: fromDrafts(packagesDraft) }, 'Варіанти сертифіката на консультації збережено. Уже куплені сертифікати не змінились.')}>
                   Зберегти
                 </button>
                 {!packagesCheck.ok && packagesChanged && <span className={`text-[12px] ${dark ? 'text-rose-300' : 'text-rose-700'}`}>{packagesCheck.error}</span>}
               </div>
-              <IssueConsultations theme={theme} busy={busy} act={act} btn={btn} inputCls={inputCls} labelCls={labelCls}
-                validityMonths={data.settings.validityMonths} onIssued={(id) => { setFilter('ALL'); setSearch(''); setOpenId(id); }} />
-            </section>
+            )}
           </AdminPanel>
 
           {msg && (
@@ -357,10 +354,10 @@ export default function GiftCertificatesView({ initialSearch = '' }: { initialSe
           )}
 
           <AdminPanel theme={theme} padding="p-0">
-            <div className={`flex flex-wrap items-center gap-3 px-5 py-3 border-b ${dark ? 'border-white/[0.06] bg-black/20' : 'border-stone-300/40 bg-stone-50/60'}`}>
+            <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3 border-b ${dark ? 'border-white/[0.06] bg-black/20' : 'border-stone-300/40 bg-stone-50/60'}`}>
               <input
                 aria-label="Пошук"
-                className={`${inputCls} w-80`}
+                className={`${inputCls} w-full sm:w-72`}
                 placeholder="Код сертифіката, імʼя або пошта…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -377,8 +374,48 @@ export default function GiftCertificatesView({ initialSearch = '' }: { initialSe
                   </button>
                 ))}
               </div>
-              <span className={`ml-auto text-[11px] uppercase tracking-[0.18em] ${muted}`}>Показано {rows.length} з {data.certificates.length}</span>
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+                <span className={`text-[11px] tabular-nums whitespace-nowrap ${muted}`}>Показано {rows.length} з {data.certificates.length}</span>
+                <button type="button" disabled={busy} aria-expanded={issueOpen} data-gift-issue-open
+                  onClick={() => { setIssueOpen((v) => !v); setIssuedCode(null); }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-br from-amber-500 to-amber-600 text-white text-[12px] font-semibold shadow-sm hover:shadow-md transition-shadow whitespace-nowrap disabled:opacity-50">
+                  <HiOutlinePlus className="text-[14px]" />
+                  Створити сертифікат на консультації
+                </button>
+              </div>
             </div>
+
+            {issueOpen && (
+              <IssueConsultations theme={theme} busy={busy} act={act} btn={btn} inputCls={inputCls} labelCls={labelCls}
+                validityMonths={data.settings.validityMonths}
+                onCancel={() => setIssueOpen(false)}
+                onIssued={(issued) => {
+                  setMsg(null);
+                  setIssueOpen(false);
+                  setIssuedCode(issued.code);
+                  setFilter('ALL');
+                  setSearch('');
+                  setOpenId(issued.id);
+                }} />
+            )}
+
+            {issuedCode && (
+              <div data-gift-issued
+                className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-2 border-b text-[13px] ${
+                  dark ? 'border-white/[0.06] bg-emerald-500/[0.07] text-emerald-300' : 'border-stone-300/40 bg-emerald-50/70 text-emerald-800'
+                }`}>
+                <span className="min-w-0">
+                  Сертифікат на консультації видано вручну. Листи нікому не надсилались — відкрийте PDF і передайте його людині.
+                </span>
+                <a href={`/api/gift/${issuedCode}/pdf`} target="_blank" rel="noreferrer" className={btn} data-gift-issued-pdf>
+                  <HiOutlineArrowDownTray /> Відкрити PDF {issuedCode}
+                </a>
+                <button type="button" aria-label="Закрити повідомлення" title="Закрити" onClick={() => setIssuedCode(null)}
+                  className={`ml-auto inline-flex items-center justify-center w-7 h-7 rounded-md transition-colors ${dark ? 'text-slate-400 hover:bg-white/[0.08]' : 'text-stone-500 hover:bg-stone-200/60'}`}>
+                  <HiOutlineXMark />
+                </button>
+              </div>
+            )}
 
             {/* Перевірка справжності за кодом */}
             {codeVerdict !== undefined && (
@@ -719,10 +756,11 @@ function Details({
   );
 }
 
-/// Ручна видача сертифіката на консультації (не продаж): форма в блоці «Сертифікати на
-/// консультації». Листи нікому не йдуть — після створення одразу кнопка «Відкрити PDF».
+/// Ручна видача сертифіката на консультації (не продаж): компактна смуга під рядком фільтрів,
+/// відкривається кнопкою «Створити сертифікат на консультації». Листи нікому не йдуть —
+/// після створення батько показує рядок «відкрийте PDF» з кнопкою.
 function IssueConsultations({
-  theme, busy, act, btn, inputCls, labelCls, validityMonths, onIssued,
+  theme, busy, act, btn, inputCls, labelCls, validityMonths, onIssued, onCancel,
 }: {
   theme: Theme;
   busy: boolean;
@@ -731,16 +769,15 @@ function IssueConsultations({
   inputCls: string;
   labelCls: string;
   validityMonths: number;
-  onIssued: (id: string) => void;
+  onIssued: (issued: { id: string; code: string }) => void;
+  onCancel: () => void;
 }) {
   const dark = theme === 'dark';
   const muted = dark ? 'text-slate-500' : 'text-stone-500';
-  const [open, setOpen] = useState(false);
   const [count, setCount] = useState(String(GIFT_CONSULTATIONS_COUNT));
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
   const [note, setNote] = useState('');
-  const [issuedCode, setIssuedCode] = useState<string | null>(null);
 
   const n = Number(count);
   const countOk = count !== '' && Number.isInteger(n) && n >= GIFT_CONSULTATIONS_MIN_COUNT && n <= GIFT_CONSULTATIONS_MAX_COUNT;
@@ -751,57 +788,39 @@ function IssueConsultations({
       { action: 'issue_consultations', count: n, recipientName: name, message, note },
       'Сертифікат на консультації видано вручну. Листи нікому не надсилались — відкрийте PDF і передайте його людині.',
     );
-    if (d?.issued) {
-      setIssuedCode(d.issued.code);
-      setOpen(false);
-      setCount(String(GIFT_CONSULTATIONS_COUNT));
-      setName('');
-      setMessage('');
-      setNote('');
-      onIssued(d.issued.id);
-    }
+    if (d?.issued) onIssued(d.issued);
   }
 
   return (
-    <div className={`mt-4 pt-3 border-t ${dark ? 'border-white/[0.06]' : 'border-stone-300/40'}`} data-gift-issue-consult>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={btn} disabled={busy} onClick={() => { setOpen((v) => !v); setIssuedCode(null); }}>
-          Створити сертифікат на консультації
-        </button>
-        {issuedCode && (
-          <a href={`/api/gift/${issuedCode}/pdf`} target="_blank" rel="noreferrer" className={btn} data-gift-issued-pdf>
-            <HiOutlineArrowDownTray /> Відкрити PDF {issuedCode}
-          </a>
-        )}
-      </div>
-      {open && (
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 max-w-3xl">
-          <div>
-            <label className={labelCls}>Кількість консультацій</label>
-            <input aria-label="Кількість консультацій" inputMode="numeric" className={`${inputCls} w-24 tabular-nums`} value={count}
-              onChange={(e) => setCount(e.target.value.replace(/[^\d]/g, ''))} />
-            {!countOk && <p className={`mt-1 text-[11px] ${dark ? 'text-rose-300' : 'text-rose-700'}`}>Від {GIFT_CONSULTATIONS_MIN_COUNT} до {GIFT_CONSULTATIONS_MAX_COUNT}</p>}
-          </div>
-          <div>
-            <label className={labelCls}>Для кого (імʼя на сертифікаті)</label>
-            <input aria-label="Для кого" className={`${inputCls} w-full`} maxLength={GIFT_NAME_MAX} placeholder="необовʼязково" value={name} onChange={(e) => setName(e.target.value)} />
-          </div>
-          <div className="sm:col-span-2">
-            <label className={labelCls}>Побажання</label>
-            <input aria-label="Побажання" className={`${inputCls} w-full`} maxLength={GIFT_MESSAGE_MAX} placeholder="необовʼязково — буде на сертифікаті" value={message} onChange={(e) => setMessage(e.target.value)} />
-          </div>
-          <div className="sm:col-span-2">
-            <label className={labelCls}>Нотатка для себе</label>
-            <input aria-label="Нотатка для себе" className={`${inputCls} w-full`} maxLength={500} placeholder="необовʼязково — бачить лише адмін" value={note} onChange={(e) => setNote(e.target.value)} />
-          </div>
-          <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
-            <button type="button" className={btn} disabled={busy || !countOk} onClick={submit}>Створити</button>
-            <span className={`text-[11px] ${muted}`}>
-              Діятиме {validityMonths} {monthsWord(validityMonths)} від сьогодні. Це не продаж: суми нема, листи не надсилаються.
-            </span>
-          </div>
+    <div data-gift-issue-consult
+      className={`px-5 py-3 border-b ${dark ? 'border-white/[0.06] bg-amber-500/[0.04]' : 'border-stone-300/40 bg-amber-50/40'}`}>
+      <div className="grid gap-x-3 gap-y-2 grid-cols-1 sm:grid-cols-2 lg:grid-cols-[6.5rem_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto] items-end">
+        <div>
+          <label htmlFor="gift-issue-count" className={`${labelCls} whitespace-nowrap`}>Консультацій</label>
+          <input id="gift-issue-count" aria-label="Кількість консультацій" inputMode="numeric" className={`${inputCls} w-full tabular-nums`} value={count}
+            onChange={(e) => setCount(e.target.value.replace(/[^\d]/g, ''))} />
         </div>
-      )}
+        <div>
+          <label htmlFor="gift-issue-name" className={`${labelCls} truncate`} title="Для кого (імʼя на сертифікаті)">Для кого (імʼя на сертифікаті)</label>
+          <input id="gift-issue-name" aria-label="Для кого" className={`${inputCls} w-full`} maxLength={GIFT_NAME_MAX} placeholder="необовʼязково" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div>
+          <label htmlFor="gift-issue-message" className={`${labelCls} truncate`}>Побажання</label>
+          <input id="gift-issue-message" aria-label="Побажання" className={`${inputCls} w-full`} maxLength={GIFT_MESSAGE_MAX} placeholder="необовʼязково — буде на сертифікаті" value={message} onChange={(e) => setMessage(e.target.value)} />
+        </div>
+        <div>
+          <label htmlFor="gift-issue-note" className={`${labelCls} truncate`}>Нотатка для себе</label>
+          <input id="gift-issue-note" aria-label="Нотатка для себе" className={`${inputCls} w-full`} maxLength={500} placeholder="необовʼязково — бачить лише адмін" value={note} onChange={(e) => setNote(e.target.value)} />
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="button" className={btn} disabled={busy || !countOk} onClick={submit}>Створити</button>
+          <button type="button" className={btn} disabled={busy} onClick={onCancel}>Скасувати</button>
+        </div>
+      </div>
+      <p className={`mt-1.5 text-[11px] ${muted}`}>
+        {!countOk && <span className={`mr-2 ${dark ? 'text-rose-300' : 'text-rose-700'}`}>Кількість: від {GIFT_CONSULTATIONS_MIN_COUNT} до {GIFT_CONSULTATIONS_MAX_COUNT}.</span>}
+        Діятиме {validityMonths} {monthsWord(validityMonths)} від сьогодні. Це не продаж: суми нема, листи не надсилаються.
+      </p>
     </div>
   );
 }
