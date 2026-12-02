@@ -765,7 +765,7 @@ function ProductEditor({
               className={`${inputCls} h-[38px] w-32 tabular-nums`}
               value={d.price}
               onChange={(e) => set('price', e.target.value.replace(/[^\d]/g, ''))}
-              placeholder="150"
+              placeholder="напр. 150"
             />
             <p className={`mt-1 text-[11px] ${muted}`}>Початкова; далі ціна й промокоди — в розділі «Курси»</p>
           </div>

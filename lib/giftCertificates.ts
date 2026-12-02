@@ -57,8 +57,12 @@ import {
   giftConsultationsTitle,
   giftConsultationsRightLine,
   consultationsAccUk,
+  giftMailDelivery,
+  giftProvisionHistory,
+  giftProvisionAction,
   type GiftConsultationPackage,
   type GiftKind,
+  type GiftMailDelivery,
 } from '@/lib/giftCertificateRules';
 
 const SUPPORT_EMAIL = 'edu@uimp.com.ua';
@@ -604,6 +608,8 @@ export async function sendGiftEmails(
     const sentTo: string[] = [];
     /// Листи, які пошта свідомо не відправила (pre/localhost без тест-скриньки).
     const skippedTo: string[] = [];
+    /// Що насправді сталось з кожним листом — для журналу (`describeGiftEvent`).
+    const deliveries: GiftMailDelivery[] = [];
 
     const toRecipient = cert.delivery === 'TO_RECIPIENT' && !!cert.recipientEmail;
     const deferred = toRecipient && !opts.only && !!cert.deliverAt && !cert.recipientSentAt && cert.deliverAt.getTime() > Date.now();
@@ -629,6 +635,7 @@ export async function sendGiftEmails(
         replyTo: SUPPORT_EMAIL,
       });
       if (r.ok) { sentTo.push('buyer'); if (r.skipped) skippedTo.push('buyer'); } else errors.push(`buyer: ${r.error ?? 'unknown'}`);
+      deliveries.push(giftMailDelivery('buyer', r));
     }
 
     if (toRecipient && opts.only !== 'buyer' && !deferred) {
@@ -648,6 +655,7 @@ export async function sendGiftEmails(
         replyTo: SUPPORT_EMAIL,
       });
       if (r.ok) { sentTo.push('recipient'); if (r.skipped) skippedTo.push('recipient'); } else errors.push(`recipient: ${r.error ?? 'unknown'}`);
+      deliveries.push(giftMailDelivery('recipient', r));
     }
 
     const error = errors.length ? errors.join('; ').slice(0, 500) : null;
@@ -663,6 +671,7 @@ export async function sendGiftEmails(
       sentTo,
       error,
       ...(skippedTo.length ? { skipped: skippedTo } : {}),
+      deliveries: deliveries as unknown as Prisma.InputJsonValue,
       ...(deferred ? { recipientScheduledFor: cert.deliverAt!.toISOString() } : {}),
     });
     return error ? { ok: false, error } : { ok: true };
@@ -761,7 +770,11 @@ async function notifyBuyerRedeemed(cert: GiftCertificate): Promise<void> {
       ${contentsHtml(cert)}
       <p>Дякуємо, що даруєте навчання.</p>`;
     const r = await sendEmail({ to: cert.buyerEmail, subject: 'Ваш подарунок активовано', html: emailShell('Подарунок активовано', body), replyTo: SUPPORT_EMAIL });
-    await logGiftEvent(cert.id, 'buyer_notified', null, { ok: r.ok, error: r.error ?? null });
+    await logGiftEvent(cert.id, 'buyer_notified', null, {
+      ok: r.ok,
+      error: r.error ?? null,
+      delivery: giftMailDelivery('buyer', r) as unknown as Prisma.InputJsonValue,
+    });
   } catch (e) {
     console.error('[gift] buyer notify failed:', cert.code, e);
   }
@@ -886,6 +899,22 @@ export async function provisionGift(certId: string): Promise<{ ok: boolean; erro
   if (slugs.length === 0) errors.push('no_expected_slugs');
 
   const firstTime = !cert.provisionedAt;
+  // Повтор після невдалої видачі: Enrollment тих курсів уже створила попередня спроба,
+  // тож «курс уже був» визначаємо за журналом (що не вдалось, що було до активації).
+  const history = giftProvisionHistory(
+    firstTime
+      ? await prisma.giftCertificateEvent.findMany({
+          where: { certificateId: cert.id, type: { in: ['redeemed', 'provisioned', 'provision_failed'] } },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+          select: { type: true, metadata: true },
+        })
+      : [],
+  );
+  // Для журналу: куди і що пішло в SendPulse, що пропущено (курс уже був), що не вдалось.
+  const sent: string[] = [];
+  const skippedOwned: string[] = [];
+  const failed: string[] = [];
   for (const slug of slugs) {
     let hadIt = false;
     try {
@@ -897,14 +926,20 @@ export async function provisionGift(certId: string): Promise<{ ok: boolean; erro
       if (!before) await prisma.enrollment.create({ data: { userId: cert.redeemedUserId, courseId: slug } });
     } catch (e) {
       errors.push(`enrollment[${slug}]: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`);
+      failed.push(slug);
       continue;
     }
     // Курс, який у людини вже був, у SendPulse не шлемо: вона там уже навчається.
-    if (hadIt && firstTime) continue;
+    if (giftProvisionAction(slug, { hadEnrollment: hadIt, firstTime, history }) === 'skip_owned') {
+      skippedOwned.push(slug);
+      continue;
+    }
     try {
       await sendCourseAccessEvent({ email: cert.redeemedEmail, slug, price: cert.amount });
+      sent.push(slug);
     } catch (e) {
       errors.push(`sendpulse[${slug}]: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`);
+      failed.push(slug);
     }
   }
 
@@ -913,7 +948,14 @@ export async function provisionGift(certId: string): Promise<{ ok: boolean; erro
     where: { id: cert.id },
     data: { provisionedAt: ok ? new Date() : cert.provisionedAt, provisionError: ok ? null : errors.join('; ').slice(0, 1000) },
   });
-  await logGiftEvent(cert.id, ok ? 'provisioned' : 'provision_failed', null, { slugs, errors });
+  await logGiftEvent(cert.id, ok ? 'provisioned' : 'provision_failed', null, {
+    email: cert.redeemedEmail,
+    slugs,
+    sent,
+    skippedOwned,
+    failed,
+    errors,
+  });
   return { ok, errors };
 }
 

@@ -286,3 +286,290 @@ export function formatGiftDate(d: Date | string | null | undefined): string {
   if (!d) return '—';
   return new Date(d).toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Kyiv' });
 }
+
+// ───────────────────────────── журнал подій (адмінка) ─────────────────────────────
+
+/// Назви подій журналу сертифіката в адмінці. Невідомий тип показується як є.
+export const GIFT_EVENT_LABEL: Record<string, string> = {
+  created: 'Створено',
+  created_manual: 'Створено вручну',
+  paid: 'Оплачено',
+  email_sent: 'Лист надіслано',
+  email_failed: 'Лист НЕ надіслано',
+  staff_notified: 'Повідомлено підтримку',
+  buyer_notified: 'Покупцеві: подарунок активовано',
+  expiry_reminder: 'Нагадування про строк дії',
+  refunded: 'Повернення коштів',
+  deliver_date_changed: 'Змінено день вручення',
+  recipient_changed: 'Змінено пошту отримувача',
+  extended: 'Строк продовжено',
+  redeemed: 'Активовано',
+  provisioned: 'Доступ видано',
+  provision_failed: 'Доступ видано не повністю',
+  cancelled: 'Скасовано',
+  restored: 'Відновлено',
+  consultation_used: 'Відмічено консультації',
+  note: 'Примітка',
+};
+
+export type GiftMailRole = 'buyer' | 'recipient';
+/// Що насправді сталось з листом: пішов адресату / пішов на тестову скриньку (не-прод з
+/// `MAILER_OVERRIDE_TO`) / не пішов зовсім (тестовий сайт, лише лог) / помилка відправки.
+export type GiftMailOutcome = 'sent' | 'redirected' | 'skipped' | 'failed';
+
+export interface GiftMailDelivery {
+  role: GiftMailRole;
+  outcome: GiftMailOutcome;
+  redirectedTo?: string;
+  error?: string;
+}
+
+/// Результат `sendEmail` → запис для журналу (metadata `deliveries`).
+export function giftMailDelivery(
+  role: GiftMailRole,
+  r: { ok: boolean; skipped?: boolean; redirectedTo?: string; error?: string },
+): GiftMailDelivery {
+  if (!r.ok) return { role, outcome: 'failed', error: (r.error ?? 'unknown').slice(0, 200) };
+  if (r.skipped) return { role, outcome: 'skipped' };
+  if (r.redirectedTo) return { role, outcome: 'redirected', redirectedTo: r.redirectedTo };
+  return { role, outcome: 'sent' };
+}
+
+const ROLE_DAT: Record<GiftMailRole, string> = { buyer: 'покупцеві', recipient: 'отримувачу' };
+const MAIL_ROLES: GiftMailRole[] = ['buyer', 'recipient'];
+
+function asRecord(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+function asStrings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+function isRole(v: unknown): v is GiftMailRole {
+  return v === 'buyer' || v === 'recipient';
+}
+
+/// Листи з metadata події `email_sent` / `email_failed`. Нові події несуть `deliveries`;
+/// старі — лише `sentTo` (+ `skipped`, + рядок `error` виду «buyer: …; recipient: …»).
+export function giftEventMailDeliveries(metadata: unknown): GiftMailDelivery[] {
+  const m = asRecord(metadata);
+  if (Array.isArray(m.deliveries)) {
+    const out: GiftMailDelivery[] = [];
+    for (const raw of m.deliveries) {
+      const d = asRecord(raw);
+      if (!isRole(d.role)) continue;
+      const outcome = d.outcome;
+      if (outcome !== 'sent' && outcome !== 'redirected' && outcome !== 'skipped' && outcome !== 'failed') continue;
+      out.push({
+        role: d.role,
+        outcome,
+        ...(typeof d.redirectedTo === 'string' ? { redirectedTo: d.redirectedTo } : {}),
+        ...(typeof d.error === 'string' ? { error: d.error } : {}),
+      });
+    }
+    return out;
+  }
+  const sentTo = asStrings(m.sentTo);
+  const skipped = asStrings(m.skipped);
+  const out: GiftMailDelivery[] = [];
+  for (const role of MAIL_ROLES) {
+    if (sentTo.includes(role)) out.push({ role, outcome: skipped.includes(role) ? 'skipped' : 'sent' });
+  }
+  if (typeof m.error === 'string') {
+    for (const part of m.error.split('; ')) {
+      const [role, ...rest] = part.split(': ');
+      if (isRole(role) && !sentTo.includes(role)) out.push({ role, outcome: 'failed', error: rest.join(': ') });
+    }
+  }
+  return out;
+}
+
+function rolesText(ds: GiftMailDelivery[]): string {
+  return MAIL_ROLES.filter((r) => ds.some((d) => d.role === r)).map((r) => ROLE_DAT[r]).join(', ');
+}
+
+export type GiftEventTone = 'normal' | 'warn' | 'bad' | 'muted';
+export interface GiftEventLine {
+  text: string;
+  tone: GiftEventTone;
+}
+
+/// Рядки про листи, згруповані за тим, що з ними сталось.
+function mailLines(ds: GiftMailDelivery[]): GiftEventLine[] {
+  const lines: GiftEventLine[] = [];
+  const sent = ds.filter((d) => d.outcome === 'sent');
+  if (sent.length) lines.push({ text: `Лист надіслано: ${rolesText(sent)}`, tone: 'normal' });
+  const redirected = ds.filter((d) => d.outcome === 'redirected');
+  for (const addr of [...new Set(redirected.map((d) => d.redirectedTo ?? ''))]) {
+    const group = redirected.filter((d) => (d.redirectedTo ?? '') === addr);
+    lines.push({ text: `Лист надіслано на тестову скриньку ${addr} (а не ${rolesText(group).replace(', ', ' й ')})`, tone: 'warn' });
+  }
+  const skipped = ds.filter((d) => d.outcome === 'skipped');
+  if (skipped.length) lines.push({ text: `Лист НЕ надіслано — тестовий сайт: ${rolesText(skipped)}`, tone: 'warn' });
+  for (const d of ds.filter((x) => x.outcome === 'failed')) {
+    lines.push({ text: `Лист НЕ надіслано — помилка: ${ROLE_DAT[d.role]}${d.error ? ` (${d.error})` : ''}`, tone: 'bad' });
+  }
+  return lines;
+}
+
+/// Короткий текст одного листа без ролі («НЕ надіслано — тестовий сайт» тощо).
+function outcomeText(d: GiftMailDelivery): string {
+  if (d.outcome === 'skipped') return 'НЕ надіслано — тестовий сайт';
+  if (d.outcome === 'redirected') return `надіслано на тестову скриньку ${d.redirectedTo ?? ''}`.trim();
+  if (d.outcome === 'failed') return 'НЕ надіслано — помилка';
+  return 'надіслано';
+}
+
+/// Рядки журналу для однієї події: перший — заголовок, решта — подробиці. `titleOf`
+/// перетворює slug курсу на назву (в адмінці — словник, який віддає сервер).
+export function describeGiftEvent(
+  e: { type: string; metadata: unknown },
+  titleOf: (slug: string) => string = (s) => s,
+): GiftEventLine[] {
+  const label = GIFT_EVENT_LABEL[e.type] ?? e.type;
+  const m = asRecord(e.metadata);
+
+  if (e.type === 'email_sent' || e.type === 'email_failed') {
+    const lines = mailLines(giftEventMailDeliveries(m));
+    if (lines.length === 0) {
+      const err = typeof m.error === 'string' && m.error ? m.error : null;
+      lines.push(
+        e.type === 'email_failed' && err
+          ? { text: `Лист НЕ надіслано — помилка (${err})`, tone: 'bad' }
+          : { text: label, tone: e.type === 'email_failed' ? 'bad' : 'normal' },
+      );
+    }
+    if (typeof m.recipientScheduledFor === 'string') {
+      lines.push({ text: `Отримувачу лист піде ${formatGiftDate(m.recipientScheduledFor)}`, tone: 'muted' });
+    }
+    return lines;
+  }
+
+  if (e.type === 'buyer_notified') {
+    const raw = asRecord(m.delivery);
+    const d: GiftMailDelivery | null = isRole(raw.role)
+      ? giftEventMailDeliveries({ deliveries: [raw] })[0] ?? null
+      : m.ok === false
+        ? { role: 'buyer', outcome: 'failed', ...(typeof m.error === 'string' ? { error: m.error } : {}) }
+        : null;
+    if (!d || d.outcome === 'sent') return [{ text: label, tone: 'normal' }];
+    const tail = d.outcome === 'failed' && d.error ? ` (${d.error})` : '';
+    return [
+      { text: label, tone: 'normal' },
+      { text: `Лист ${outcomeText(d)}${tail}`, tone: d.outcome === 'failed' ? 'bad' : 'warn' },
+    ];
+  }
+
+  if ((e.type === 'provisioned' || e.type === 'provision_failed') && typeof m.email === 'string') {
+    const titles = (v: string[]) => v.map(titleOf).join(', ');
+    const sent = asStrings(m.sent);
+    const owned = asStrings(m.skippedOwned);
+    const failed = asStrings(m.failed);
+    const lines: GiftEventLine[] = [];
+    if (e.type === 'provisioned') {
+      lines.push({
+        text: sent.length ? `Доступ видано на ${m.email}: ${titles(sent)}` : `Доступ видано на ${m.email} — нових курсів нема, усі вже були`,
+        tone: 'normal',
+      });
+    } else {
+      lines.push({ text: `Доступ видано не повністю на ${m.email}`, tone: 'bad' });
+      if (sent.length) lines.push({ text: `Видано: ${titles(sent)}`, tone: 'normal' });
+      if (failed.length) lines.push({ text: `Не вдалось видати: ${titles(failed)}`, tone: 'bad' });
+      else if (!sent.length && !owned.length) lines.push({ text: 'Не вдалось визначити склад сертифіката', tone: 'bad' });
+    }
+    if (owned.length) lines.push({ text: `Курс уже був, лист про доступ не надсилався: ${titles(owned)}`, tone: 'warn' });
+    return lines;
+  }
+
+  return [{ text: label, tone: 'normal' }];
+}
+
+/// Останній лист цій ролі за журналом (події — від нових до старих, як віддає адмінка).
+export function giftLastMailDelivery(
+  events: { type: string; metadata: unknown }[],
+  role: GiftMailRole,
+): GiftMailDelivery | null {
+  for (const e of events) {
+    if (e.type !== 'email_sent' && e.type !== 'email_failed') continue;
+    const d = giftEventMailDeliveries(e.metadata).find((x) => x.role === role);
+    if (d) return d;
+  }
+  return null;
+}
+
+/// Рядок «Вручення» в картці: null — листи справді пішли адресатам (або журнал мовчить),
+/// і картка показує звичайне «лист надіслано …». Інакше — правда коротко.
+export function giftMailNotice(deliveries: (GiftMailDelivery | null)[]): { text: string; tone: 'warn' | 'bad' } | null {
+  const ds = deliveries.filter((d): d is GiftMailDelivery => !!d);
+  if (ds.length === 0 || ds.every((d) => d.outcome === 'sent')) return null;
+  const tone = ds.some((d) => d.outcome === 'failed') ? 'bad' : 'warn';
+  const texts = [...new Set(ds.map(outcomeText))];
+  if (texts.length === 1) return { text: `лист ${texts[0]}`, tone };
+  return { text: ds.map((d) => `${ROLE_DAT[d.role]} — ${outcomeText(d)}`).join(', '), tone };
+}
+
+// ───────────────────────────── видача доступу: слати чи пропустити ─────────────────────────────
+
+/// Що журнал сертифіката каже про попередні видачі доступу — для `giftProvisionAction`.
+export interface GiftProvisionHistory {
+  /// Курси, які були в людини ДО активації (подія `redeemed`, metadata.alreadyOwned);
+  /// null — події нема або вона без цього поля.
+  ownedAtRedeem: string[] | null;
+  /// Чи вже була хоч одна спроба видачі (`provisioned` / `provision_failed`) після активації.
+  attempted: boolean;
+  /// Курси, видача яких не вдалась в ОСТАННІЙ спробі (якщо вона була невдалою).
+  failedBefore: string[];
+}
+
+const PROVISION_ERROR_SLUG = /^(?:sendpulse|enrollment)\[([^\]]+)\]:/;
+
+/// Курси, що не вдались у події `provision_failed`: нові події несуть `failed`, старі —
+/// лише рядки `errors` виду `sendpulse[<slug>]: …` / `enrollment[<slug>]: …`.
+export function giftProvisionFailedSlugs(metadata: unknown): string[] {
+  const m = asRecord(metadata);
+  if (Array.isArray(m.failed)) return [...new Set(asStrings(m.failed))];
+  const out: string[] = [];
+  for (const line of asStrings(m.errors)) {
+    const hit = PROVISION_ERROR_SLUG.exec(line.trim());
+    if (hit) out.push(hit[1]);
+  }
+  return [...new Set(out)];
+}
+
+/// Збирає історію видач з журналу. `events` — від нових до старих; дивимось лише на
+/// події після останньої активації (`redeemed`).
+export function giftProvisionHistory(events: { type: string; metadata: unknown }[]): GiftProvisionHistory {
+  let ownedAtRedeem: string[] | null = null;
+  let attempted = false;
+  let failedBefore: string[] = [];
+  for (const e of events) {
+    if (e.type === 'redeemed') {
+      const m = asRecord(e.metadata);
+      if (Array.isArray(m.alreadyOwned)) ownedAtRedeem = asStrings(m.alreadyOwned);
+      break;
+    }
+    if (e.type !== 'provisioned' && e.type !== 'provision_failed') continue;
+    if (!attempted) {
+      attempted = true;
+      if (e.type === 'provision_failed') failedBefore = giftProvisionFailedSlugs(e.metadata);
+    }
+  }
+  return { ownedAtRedeem, attempted, failedBefore };
+}
+
+/// Слати подію доступу в SendPulse для курсу чи пропустити («курс уже був»).
+/// - доступ уже видавали успішно (`firstTime` = false, «Видати доступ ще раз») — шлемо всім;
+/// - Enrollment щойно створили ми — шлемо;
+/// - курс не вдався в останній спробі — шлемо, хоч Enrollment уже є (його створила та спроба);
+/// - спроб ще не було, а курсу не було й під час активації — Enrollment лишила перервана
+///   спроба, що не встигла записатись у журнал — шлемо;
+/// - інакше курс був у людини до активації (або вже пішов в успішній частині спроби) — пропуск.
+export function giftProvisionAction(
+  slug: string,
+  ctx: { hadEnrollment: boolean; firstTime: boolean; history: GiftProvisionHistory },
+): 'send' | 'skip_owned' {
+  if (!ctx.firstTime || !ctx.hadEnrollment) return 'send';
+  const h = ctx.history;
+  if (h.failedBefore.includes(slug)) return 'send';
+  if (!h.attempted && h.ownedAtRedeem !== null && !h.ownedAtRedeem.includes(slug)) return 'send';
+  return 'skip_owned';
+}

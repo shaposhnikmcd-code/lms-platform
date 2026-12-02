@@ -59,7 +59,17 @@ export interface SendEmailArgs {
   replyTo?: string;
 }
 
-export async function sendEmail(args: SendEmailArgs): Promise<{ ok: boolean; error?: string; messageId?: string; skipped?: boolean }> {
+export interface SendEmailResult {
+  ok: boolean;
+  error?: string;
+  messageId?: string;
+  /// Лист свідомо НЕ пішов (нема ключа або не-прод без `MAILER_OVERRIDE_TO`) — лише в лог.
+  skipped?: boolean;
+  /// Не-прод з `MAILER_OVERRIDE_TO`: лист пішов на цю тест-скриньку, а не справжньому адресату.
+  redirectedTo?: string;
+}
+
+export async function sendEmail(args: SendEmailArgs): Promise<SendEmailResult> {
   const { to, subject, html, devPreviewHint, attachments, replyTo } = args;
 
   if (!resend) {
@@ -77,6 +87,7 @@ export async function sendEmail(args: SendEmailArgs): Promise<{ ok: boolean; err
   // Гард середовища: на не-проді реальному отримувачу не пишемо ніколи.
   let effectiveTo = to;
   let effectiveSubject = subject;
+  let redirectedTo: string | undefined;
   if (!isProductionEnv()) {
     const overrideTo = process.env.MAILER_OVERRIDE_TO?.trim();
     if (!overrideTo) {
@@ -89,6 +100,7 @@ export async function sendEmail(args: SendEmailArgs): Promise<{ ok: boolean; err
       return { ok: true, skipped: true };
     }
     effectiveTo = overrideTo;
+    redirectedTo = overrideTo;
     effectiveSubject = `[DEV→${to}] ${subject}`;
     console.warn(`📧 [mailer] non-production env — лист перенаправлено на ${overrideTo} (оригінальний отримувач: ${to}).`);
   }
@@ -114,7 +126,7 @@ export async function sendEmail(args: SendEmailArgs): Promise<{ ok: boolean; err
       console.error('❌ [mailer] Resend error:', result.error);
       return { ok: false, error: result.error.message };
     }
-    return { ok: true, messageId: result.data?.id };
+    return redirectedTo ? { ok: true, messageId: result.data?.id, redirectedTo } : { ok: true, messageId: result.data?.id };
   } catch (error) {
     console.error('❌ [mailer] send failed:', error);
     return { ok: false, error: error instanceof Error ? error.message : 'Unknown error' };

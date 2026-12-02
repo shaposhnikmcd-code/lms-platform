@@ -20,6 +20,10 @@ import {
   formatGiftDate,
   monthsWord,
   normalizeGiftCode,
+  describeGiftEvent,
+  giftLastMailDelivery,
+  giftMailNotice,
+  type GiftEventTone,
   type GiftDisplayStatus,
   type GiftKind,
   type GiftConsultationPackage,
@@ -75,6 +79,8 @@ interface Gift {
   adminNote: string | null;
   createdAt: string;
   events: GiftEvent[];
+  /// slug → назва для курсів, згаданих у журналі (видача доступу).
+  slugTitles?: Record<string, string>;
 }
 
 interface Payload {
@@ -93,27 +99,13 @@ const STATUS_FILTERS: { value: 'ALL' | GiftDisplayStatus; label: string }[] = [
   { value: 'CANCELLED', label: 'Скасовані' },
 ];
 
-const EVENT_LABEL: Record<string, string> = {
-  created: 'Створено',
-  created_manual: 'Створено вручну',
-  paid: 'Оплачено',
-  email_sent: 'Лист надіслано',
-  email_failed: 'Лист НЕ надіслано',
-  staff_notified: 'Повідомлено підтримку',
-  buyer_notified: 'Покупцеві: подарунок активовано',
-  expiry_reminder: 'Нагадування про строк дії',
-  refunded: 'Повернення коштів',
-  deliver_date_changed: 'Змінено день вручення',
-  recipient_changed: 'Змінено пошту отримувача',
-  extended: 'Строк продовжено',
-  redeemed: 'Активовано',
-  provisioned: 'Доступ видано',
-  provision_failed: 'Доступ видано не повністю',
-  cancelled: 'Скасовано',
-  restored: 'Відновлено',
-  consultation_used: 'Відмічено консультації',
-  note: 'Примітка',
-};
+/// Колір рядка журналу: помітне — amber (лист реально не пішов адресату), помилка — rose.
+function eventToneCls(tone: GiftEventTone, dark: boolean): string {
+  if (tone === 'warn') return dark ? 'text-amber-300' : 'text-amber-700';
+  if (tone === 'bad') return dark ? 'text-rose-300' : 'text-rose-700';
+  if (tone === 'muted') return dark ? 'text-slate-500' : 'text-stone-500';
+  return dark ? 'text-slate-100' : 'text-stone-900';
+}
 
 function statusTone(s: GiftDisplayStatus, dark: boolean): string {
   const map: Record<GiftDisplayStatus, string> = {
@@ -546,6 +538,14 @@ function Details({
   const manual = isManualGift(g);
   const live = paid && (st === 'ACTIVE' || st === 'EXPIRED');
   const consultTotal = giftConsultationsCount(g);
+  // Правда про листи з журналу: на тестовому сайті «надіслано» в полях дат не означає,
+  // що лист дійшов адресату (міг піти лише в лог або на тестову скриньку).
+  const recipientMail = g.recipientSentAt ? giftLastMailDelivery(g.events, 'recipient') : null;
+  const mailNotice = giftMailNotice([
+    giftLastMailDelivery(g.events, 'buyer'),
+    ...(g.delivery === 'TO_RECIPIENT' && !g.deliverAt ? [recipientMail] : []),
+  ]);
+  const recipientNotice = giftMailNotice([recipientMail]);
 
   const [recipientEmail, setRecipientEmail] = useState(g.recipientEmail ?? '');
   const [recipientName, setRecipientName] = useState(g.recipientName ?? '');
@@ -578,14 +578,22 @@ function Details({
           </>
         )}
         <p className={muted}>Строк: {g.validMonths} {monthsWord(g.validMonths)}{g.expiresAt ? `, діє до ${formatGiftDate(g.expiresAt)}` : ''}</p>
-        {!manual && <p className={muted}>
+        {!manual && <p className={muted} data-gift-delivery>
           Вручення: {g.delivery === 'TO_RECIPIENT' ? 'лист отримувачу' : 'PDF покупцеві'} ·{' '}
-          {g.emailSentAt ? `${g.delivery === 'TO_RECIPIENT' && g.deliverAt && !g.recipientSentAt ? 'покупцеві лист' : 'лист'} надіслано ${fmtDateTime(g.emailSentAt)}` : paid ? 'лист ще не надіслано' : 'лист піде після оплати'}
+          {g.emailSentAt
+            ? mailNotice
+              ? <span className={eventToneCls(mailNotice.tone, dark)}>{mailNotice.text} {fmtDateTime(g.emailSentAt)}</span>
+              : `${g.delivery === 'TO_RECIPIENT' && g.deliverAt && !g.recipientSentAt ? 'покупцеві лист' : 'лист'} надіслано ${fmtDateTime(g.emailSentAt)}`
+            : paid ? 'лист ще не надіслано' : 'лист піде після оплати'}
         </p>}
         {g.delivery === 'TO_RECIPIENT' && g.deliverAt && (
           <p className={g.recipientSentAt ? muted : strong}>
             День вручення: {formatGiftDate(g.deliverAt)} ·{' '}
-            {g.recipientSentAt ? `отримувачу надіслано ${fmtDateTime(g.recipientSentAt)}` : 'отримувачу ще не надіслано (піде вранці цього дня; «Надіслати» — піде одразу)'}
+            {g.recipientSentAt
+              ? recipientNotice
+                ? <span className={eventToneCls(recipientNotice.tone, dark)}>отримувачу {recipientNotice.text} {fmtDateTime(g.recipientSentAt)}</span>
+                : `отримувачу надіслано ${fmtDateTime(g.recipientSentAt)}`
+              : 'отримувачу ще не надіслано (піде вранці цього дня; «Надіслати» — піде одразу)'}
           </p>
         )}
         {g.expiryReminderSentAt && <p className={muted}>Нагадування про строк надіслано {fmtDateTime(g.expiryReminderSentAt)}</p>}
@@ -739,16 +747,19 @@ function Details({
       <div className="text-[12px]">
         <p className={labelCls}>Події</p>
         <ul className="space-y-1.5">
-          {g.events.map((e) => (
-            <li key={e.id}>
-              <span className={`tabular-nums ${muted}`}>{fmtDateTime(e.createdAt)}</span>{' '}
-              <span className={strong}>{EVENT_LABEL[e.type] ?? e.type}</span>
-              {Array.isArray(e.metadata?.skipped) && e.metadata.skipped.length > 0 && (
-                <span className={dark ? 'text-amber-300' : 'text-amber-700'}> · тестовий сайт: лист реально не пішов</span>
-              )}
-              {e.actor && <span className={muted}> · {e.actor}</span>}
-            </li>
-          ))}
+          {g.events.map((e) => {
+            const [head, ...rest] = describeGiftEvent(e, (s) => g.slugTitles?.[s] ?? s);
+            return (
+              <li key={e.id} className="break-words" data-gift-event={e.type}>
+                <span className={`tabular-nums ${muted}`}>{fmtDateTime(e.createdAt)}</span>{' '}
+                <span className={eventToneCls(head.tone, dark)}>{head.text}</span>
+                {e.actor && <span className={muted}> · {e.actor}</span>}
+                {rest.map((l, i) => (
+                  <span key={i} className={`block pl-3 ${eventToneCls(l.tone, dark)}`}>{l.text}</span>
+                ))}
+              </li>
+            );
+          })}
           {g.events.length === 0 && <li className={muted}>—</li>}
         </ul>
       </div>

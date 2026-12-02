@@ -30,6 +30,13 @@ import {
   monthsWord,
   monthsGenUk,
   addMonths,
+  describeGiftEvent,
+  giftMailDelivery,
+  giftLastMailDelivery,
+  giftMailNotice,
+  giftProvisionHistory,
+  giftProvisionAction,
+  giftProvisionFailedSlugs,
 } from './giftCertificateRules';
 
 test('строк дії: типово 2 місяці', () => {
@@ -198,4 +205,124 @@ test('підстановка числа в текст сторінки', () => {
   assert.equal(fillCountText('To bon na {n} {consultationsAcc}.', 'pl', 1, forms), 'To bon na 1 konsultację.');
   assert.equal(fillCountText('{n} {consultations} z psychologiem', 'pl', 3, forms), '3 konsultacje z psychologiem');
   assert.equal(fillCountText('{n} {consultations}', 'pl', 12, forms), '12 konsultacji');
+});
+
+// ── журнал подій: правда про листи й видачу доступу ──
+
+const texts = (lines: { text: string }[]) => lines.map((l) => l.text);
+
+test('журнал: результат sendEmail → що сталось з листом', () => {
+  assert.deepEqual(giftMailDelivery('buyer', { ok: true }), { role: 'buyer', outcome: 'sent' });
+  assert.deepEqual(giftMailDelivery('buyer', { ok: true, skipped: true }), { role: 'buyer', outcome: 'skipped' });
+  assert.deepEqual(giftMailDelivery('recipient', { ok: true, redirectedTo: 'qa@x.ua' }), { role: 'recipient', outcome: 'redirected', redirectedTo: 'qa@x.ua' });
+  assert.deepEqual(giftMailDelivery('buyer', { ok: false, error: 'boom' }), { role: 'buyer', outcome: 'failed', error: 'boom' });
+});
+
+test('журнал: лист справді пішов / тестовий сайт / тестова скринька', () => {
+  const sent = describeGiftEvent({ type: 'email_sent', metadata: { deliveries: [{ role: 'buyer', outcome: 'sent' }, { role: 'recipient', outcome: 'sent' }] } });
+  assert.deepEqual(texts(sent), ['Лист надіслано: покупцеві, отримувачу']);
+  const skipped = describeGiftEvent({ type: 'email_sent', metadata: { deliveries: [{ role: 'buyer', outcome: 'skipped' }] } });
+  assert.deepEqual(texts(skipped), ['Лист НЕ надіслано — тестовий сайт: покупцеві']);
+  assert.equal(skipped[0].tone, 'warn');
+  const redirected = describeGiftEvent({ type: 'email_sent', metadata: { deliveries: [{ role: 'buyer', outcome: 'redirected', redirectedTo: 'qa@x.ua' }, { role: 'recipient', outcome: 'redirected', redirectedTo: 'qa@x.ua' }] } });
+  assert.deepEqual(texts(redirected), ['Лист надіслано на тестову скриньку qa@x.ua (а не покупцеві й отримувачу)']);
+});
+
+test('журнал: стара подія без deliveries — з `skipped` у metadata видно, що лист не пішов', () => {
+  assert.deepEqual(texts(describeGiftEvent({ type: 'email_sent', metadata: { sentTo: ['buyer'], error: null, skipped: ['buyer'] } })), ['Лист НЕ надіслано — тестовий сайт: покупцеві']);
+  assert.deepEqual(texts(describeGiftEvent({ type: 'email_sent', metadata: { sentTo: ['buyer', 'recipient'], error: null } })), ['Лист надіслано: покупцеві, отримувачу']);
+  assert.deepEqual(texts(describeGiftEvent({ type: 'email_sent', metadata: null })), ['Лист надіслано']);
+  assert.deepEqual(texts(describeGiftEvent({ type: 'provisioned', metadata: { slugs: ['a'], errors: [] } })), ['Доступ видано']);
+  assert.deepEqual(texts(describeGiftEvent({ type: 'buyer_notified', metadata: { ok: true, error: null } })), ['Покупцеві: подарунок активовано']);
+});
+
+test('журнал: видача доступу — на яку пошту, які курси, які вже були', () => {
+  const title = (s: string) => ({ a: 'Курс А', b: 'Курс Б' })[s] ?? s;
+  assert.deepEqual(
+    texts(describeGiftEvent({ type: 'provisioned', metadata: { email: 'x@y.ua', sent: ['a'], skippedOwned: ['b'], failed: [] } }, title)),
+    ['Доступ видано на x@y.ua: Курс А', 'Курс уже був, лист про доступ не надсилався: Курс Б'],
+  );
+  assert.deepEqual(
+    texts(describeGiftEvent({ type: 'provisioned', metadata: { email: 'x@y.ua', sent: [], skippedOwned: ['a', 'b'], failed: [] } }, title)),
+    ['Доступ видано на x@y.ua — нових курсів нема, усі вже були', 'Курс уже був, лист про доступ не надсилався: Курс А, Курс Б'],
+  );
+  const failed = describeGiftEvent({ type: 'provision_failed', metadata: { email: 'x@y.ua', sent: [], skippedOwned: ['b'], failed: ['a'] } }, title);
+  assert.deepEqual(texts(failed), ['Доступ видано не повністю на x@y.ua', 'Не вдалось видати: Курс А', 'Курс уже був, лист про доступ не надсилався: Курс Б']);
+  assert.equal(failed[0].tone, 'bad');
+});
+
+test('журнал: «подарунок активовано» — пропуск листа позначається', () => {
+  const l = describeGiftEvent({ type: 'buyer_notified', metadata: { ok: true, error: null, delivery: { role: 'buyer', outcome: 'skipped' } } });
+  assert.deepEqual(texts(l), ['Покупцеві: подарунок активовано', 'Лист НЕ надіслано — тестовий сайт']);
+  assert.equal(l[1].tone, 'warn');
+});
+
+test('рядок «Вручення»: останній лист ролі з журналу і короткий текст', () => {
+  const events = [
+    { type: 'email_sent', metadata: { deliveries: [{ role: 'buyer', outcome: 'skipped' }] } },
+    { type: 'email_sent', metadata: { deliveries: [{ role: 'buyer', outcome: 'sent' }, { role: 'recipient', outcome: 'sent' }] } },
+  ];
+  assert.equal(giftLastMailDelivery(events, 'buyer')?.outcome, 'skipped');
+  assert.equal(giftLastMailDelivery(events, 'recipient')?.outcome, 'sent');
+  assert.deepEqual(giftMailNotice([giftLastMailDelivery(events, 'buyer')]), { text: 'лист НЕ надіслано — тестовий сайт', tone: 'warn' });
+  assert.equal(giftMailNotice([giftLastMailDelivery(events, 'recipient')]), null);
+  assert.equal(giftMailNotice([null]), null);
+  assert.deepEqual(
+    giftMailNotice([{ role: 'buyer', outcome: 'redirected', redirectedTo: 'qa@x.ua' }, { role: 'recipient', outcome: 'redirected', redirectedTo: 'qa@x.ua' }]),
+    { text: 'лист надіслано на тестову скриньку qa@x.ua', tone: 'warn' },
+  );
+});
+
+// ── видача доступу: слати подію в SendPulse чи пропустити («курс уже був») ──
+
+type Ev = { type: string; metadata: unknown };
+const act = (slug: string, hadEnrollment: boolean, firstTime: boolean, eventsNewestFirst: Ev[]) =>
+  giftProvisionAction(slug, { hadEnrollment, firstTime, history: giftProvisionHistory(eventsNewestFirst) });
+
+test('видача: перша спроба — курс, що вже був, пропускається, новий шлеться', () => {
+  const ev: Ev[] = [{ type: 'redeemed', metadata: { email: 'x@y.ua', slugs: ['a', 'b'], alreadyOwned: ['b'] } }];
+  assert.equal(act('a', false, true, ev), 'send');
+  assert.equal(act('b', true, true, ev), 'skip_owned');
+});
+
+test('видача: перша спроба впала на SendPulse → повтор шле, хоч Enrollment уже є', () => {
+  const ev: Ev[] = [
+    { type: 'provision_failed', metadata: { email: 'x@y.ua', slugs: ['a'], sent: [], skippedOwned: [], failed: ['a'], errors: ['sendpulse[a]: HTTP 500'] } },
+    { type: 'redeemed', metadata: { email: 'x@y.ua', slugs: ['a'], alreadyOwned: [] } },
+  ];
+  assert.equal(act('a', true, true, ev), 'send');
+});
+
+test('видача: «Видати доступ ще раз» після успішної видачі — шлеться всім, як і раніше', () => {
+  assert.equal(act('a', true, false, []), 'send');
+  assert.equal(act('b', false, false, []), 'send');
+});
+
+test('видача: стара подія provision_failed лише з рядками errors', () => {
+  const meta = { slugs: ['a', 'b', 'c'], errors: ['sendpulse[a]: HTTP 502', 'enrollment[c-x]: boom', 'no_expected_slugs'] };
+  assert.deepEqual(giftProvisionFailedSlugs(meta), ['a', 'c-x']);
+  const ev: Ev[] = [{ type: 'provision_failed', metadata: meta }, { type: 'redeemed', metadata: { slugs: ['a', 'b'], alreadyOwned: ['b'] } }];
+  assert.equal(act('a', true, true, ev), 'send');
+  assert.equal(act('b', true, true, ev), 'skip_owned');
+});
+
+test('видача: змішано — один курс був до активації, другий упав; береться ОСТАННЯ спроба', () => {
+  const ev: Ev[] = [
+    { type: 'provision_failed', metadata: { email: 'x@y.ua', sent: [], skippedOwned: ['own'], failed: ['new'] } },
+    { type: 'provision_failed', metadata: { email: 'x@y.ua', sent: ['done'], skippedOwned: ['own'], failed: ['new', 'done-later'] } },
+    { type: 'redeemed', metadata: { alreadyOwned: ['own'] } },
+  ];
+  assert.equal(act('new', true, true, ev), 'send');
+  assert.equal(act('own', true, true, ev), 'skip_owned');
+  // 'done' пішов у першій спробі, 'done-later' — у другій (останні failed його не мають): удруге не шлемо.
+  assert.equal(act('done', true, true, ev), 'skip_owned');
+  assert.equal(act('done-later', true, true, ev), 'skip_owned');
+});
+
+test('видача: спроба перервалась до запису в журнал — курс, якого не було при активації, шлеться', () => {
+  const ev: Ev[] = [{ type: 'redeemed', metadata: { alreadyOwned: ['own'] } }];
+  assert.equal(act('new', true, true, ev), 'send');
+  assert.equal(act('own', true, true, ev), 'skip_owned');
+  // Журналу активації нема зовсім — поведінка як до виправлення.
+  assert.equal(act('new', true, true, []), 'skip_owned');
 });

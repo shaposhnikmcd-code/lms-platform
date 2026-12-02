@@ -684,17 +684,23 @@ function StaffFallbackNote({
   fallback: StaffFallback;
 }) {
   const dark = theme === 'dark';
-  const what: Record<StaffTopic, string> = { gifts: 'про сертифікати', catalog: 'про товари без перекладу' };
-  const parts = (Object.keys(STAFF_TOPICS) as StaffTopic[])
-    .filter((t) => planStaffDelivery(managers, t, { telegramAvailable: botConfigured }).fallback)
-    .map((t) => `${what[t]} — на ${fallback[t].join(', ')}`);
-  if (parts.length === 0) return null;
+  const what: Record<StaffTopic, string> = { gifts: 'сертифікати', catalog: 'товари без перекладу' };
+  const toggle: Record<StaffTopic, string> = { gifts: '«🎁 Сертифікати»', catalog: '«🌐 Товари без перекладу»' };
+  const topics = (Object.keys(STAFF_TOPICS) as StaffTopic[]).filter(
+    (t) => planStaffDelivery(managers, t, { telegramAvailable: botConfigured }).fallback,
+  );
+  if (topics.length === 0) return null;
+  const addr = (t: StaffTopic) => fallback[t].join(', ');
+  const sameAddr = topics.every((t) => addr(t) === addr(topics[0]));
+  const where = sameAddr
+    ? `про ${topics.map((t) => what[t]).join(' й ')} зараз ідуть на ${addr(topics[0])}`
+    : topics.map((t, i) => (i === 0 ? `про ${what[t]} зараз ідуть на ${addr(t)}` : `про ${what[t]} — на ${addr(t)}`)).join(', ');
+  const how = topics.length === 1 ? `увімкніть ${toggle[topics[0]]} у картці менеджера` : 'увімкніть тему в картці менеджера';
   return (
     <div className={`flex items-start gap-2 text-[12.5px] leading-snug ${dark ? 'text-slate-400' : 'text-stone-600'}`}>
       <HiOutlineInformationCircle className="text-base mt-px flex-shrink-0" />
       <div>
-        Сповіщення {parts.join('; ')} (тему не ввімкнено ні в кого). Щоб обрати, кому й куди, увімкніть «🎁 Сертифікати» чи
-        «🌐 Товари без перекладу» в картці менеджера.
+        Сповіщення {where}. Щоб змінити, {how}.
       </div>
     </div>
   );

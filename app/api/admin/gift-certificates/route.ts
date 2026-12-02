@@ -63,11 +63,23 @@ async function listAll() {
     take: 1000,
     include: { events: { orderBy: { createdAt: 'desc' }, take: 40 } },
   });
-  return rows.map((r) => ({
-    ...r,
-    courseTitles: r.courseSlugs.map(courseTitle),
-    redeemedFreeTitles: r.redeemedFreeSlugs.map(courseTitle),
-  }));
+  return rows.map((r) => {
+    // Назви курсів, згаданих у журналі (видачі доступу пишуть slug-и) — журнал показує назви.
+    const eventSlugs = new Set<string>();
+    for (const e of r.events) {
+      const m = e.metadata && typeof e.metadata === 'object' && !Array.isArray(e.metadata) ? (e.metadata as Record<string, unknown>) : {};
+      for (const key of ['sent', 'skippedOwned', 'failed']) {
+        const v = m[key];
+        if (Array.isArray(v)) for (const s of v) if (typeof s === 'string') eventSlugs.add(s);
+      }
+    }
+    return {
+      ...r,
+      courseTitles: r.courseSlugs.map(courseTitle),
+      redeemedFreeTitles: r.redeemedFreeSlugs.map(courseTitle),
+      slugTitles: Object.fromEntries([...eventSlugs].map((s) => [s, courseTitle(s)])),
+    };
+  });
 }
 
 async function payload() {
