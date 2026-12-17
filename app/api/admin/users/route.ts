@@ -298,6 +298,7 @@ export async function POST(req: NextRequest) {
           promoted: true,
           // Пароля ще нема і людина жодного разу не входила — спрацює first-login-claim.
           firstLogin: !existing.password && !existing.lastLoginAt,
+          hasPassword: !!existing.password,
         });
       }
 
