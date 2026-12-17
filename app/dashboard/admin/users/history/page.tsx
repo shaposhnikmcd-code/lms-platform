@@ -8,6 +8,8 @@ import { HiOutlineUserPlus, HiOutlineTrash, HiOutlineArrowUturnLeft, HiOutlineSh
 const ROLE_LABELS: Record<string, string> = {
   ADMIN: 'Адмін',
   MANAGER: 'Менеджер',
+  STUDENT: 'Без доступу',
+  TEACHER: 'Без доступу',
 };
 
 const ROLE_COLORS: Record<string, string> = {

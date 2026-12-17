@@ -272,7 +272,36 @@ export async function POST(req: NextRequest) {
         });
         return NextResponse.json({ success: true, user: restored, restored: true });
       }
-      return NextResponse.json({ error: 'Користувач з таким email вже існує' }, { status: 409 });
+
+      // Акаунт є, але без доступу до адмінки (STUDENT/TEACHER — покупець курсу або
+      // людина, в якої роль забрали). У списку «Користувачі» його не видно, тож
+      // відмова «вже існує» була глухим кутом: надаємо роль наявному акаунту.
+      if (existing.role !== 'ADMIN' && existing.role !== 'MANAGER') {
+        const promoted = await prisma.user.update({
+          where: { id: existing.id },
+          data: { role: userRole, ...(name ? { name } : {}) },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            image: true,
+            createdAt: true,
+            lastLoginAt: true,
+            _count: { select: { enrollments: true } },
+          },
+        });
+        await recordRoleChange({ actor: guard.actor, target: existing, newRole: userRole });
+        return NextResponse.json({
+          success: true,
+          user: promoted,
+          promoted: true,
+          // Пароля ще нема і людина жодного разу не входила — спрацює first-login-claim.
+          firstLogin: !existing.password && !existing.lastLoginAt,
+        });
+      }
+
+      return NextResponse.json({ error: 'Цей користувач уже є у списку' }, { status: 409 });
     }
 
     // Юзер створюється без пароля. Перший логін зафіксує введений пароль

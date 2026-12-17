@@ -134,7 +134,10 @@ export default function AdminUsersPage() {
       setShowCreateModal(false);
       setNewUser({ name: '', email: '', role: 'MANAGER' });
       setToast({
-        message: 'Користувача створено. Передайте йому email — перший пароль він задасть сам при вході.',
+        message:
+          data.promoted && !data.firstLogin
+            ? 'Доступ надано. Акаунт у людини вже був — вхід, як і раніше: через Google або зі своїм паролем.'
+            : 'Користувача створено. Передайте йому email — перший пароль він задасть сам при вході.',
         type: 'success',
       });
     } catch {
