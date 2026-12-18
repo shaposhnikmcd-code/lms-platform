@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import { Link } from '@/i18n/navigation';
 import Image from 'next/image';
 import { FaArrowRight, FaHeart, FaUsers, FaPray, FaCalendarAlt } from 'react-icons/fa';
@@ -30,6 +31,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function ChristianPsychologyPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const c = await getContent(locale);
 
   return (

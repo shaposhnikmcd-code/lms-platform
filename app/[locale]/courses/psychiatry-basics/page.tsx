@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import Image from 'next/image';
 import { Link } from '@/i18n/navigation';
 import { FaBrain, FaStethoscope, FaPills, FaQuoteLeft, FaQuoteRight } from 'react-icons/fa';
@@ -33,6 +34,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function PsychiatryCoursePage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const c = await getContent(locale);
   const { price, oldPrice } = await getCoursePriceInfo('psychiatry-basics', Number(PSYCHIATRY_COURSE.price));
 

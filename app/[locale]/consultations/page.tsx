@@ -1,3 +1,4 @@
+import { setRequestLocale } from "next-intl/server";
 import Image from "next/image";
 import GiftStrip from '@/components/GiftStrip';
 import prisma from "@/lib/prisma";
@@ -24,6 +25,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function ConsultationsPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const [c, overrides] = await Promise.all([
     getContent(locale),
     prisma.specialistOverride.findMany(),

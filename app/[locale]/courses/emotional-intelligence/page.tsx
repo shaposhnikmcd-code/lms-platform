@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import { Link } from '@/i18n/navigation';
 import Image from 'next/image';
 import { FaBrain, FaUsers, FaHeart, FaCross, FaBookOpen } from 'react-icons/fa';
@@ -35,6 +36,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function EmotionalIntelligencePage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const c = await getContent(locale);
   const { price, oldPrice } = await getCoursePriceInfo('emotional-intelligence', Number(EMOTIONAL_INTELLIGENCE_COURSE.price));
 

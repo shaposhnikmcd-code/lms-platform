@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import { Inter } from 'next/font/google';
 import prisma from '@/lib/prisma';
 import { getTranslatedContent } from '@/lib/translate';
@@ -55,6 +56,7 @@ export default async function YearlyProgramPage({
   searchParams: Promise<{ invite?: string }>;
 }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const { invite: inviteToken } = await searchParams;
   const [c, settings, currentCohort, unfinishedCohort] = await Promise.all([
     getContent(locale) as Promise<any>,

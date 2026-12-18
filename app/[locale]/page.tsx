@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import Hero from '@/components/home/Hero';
 import Directions from '@/components/home/Directions';
 import CTA from '@/components/home/CTA';
@@ -34,6 +35,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function Home({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const c = await getContent(locale);
   const showGift = await getGiftHomeStrip();
 

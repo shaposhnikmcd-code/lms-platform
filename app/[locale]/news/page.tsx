@@ -1,3 +1,4 @@
+import { setRequestLocale } from "next-intl/server";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { isSitePageHidden } from "@/lib/sitePages";
@@ -40,6 +41,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function NewsPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   // Сторінку сховав адмін («Сторінки сайту») — для відвідувача її немає.
   if (await isSitePageHidden('news')) notFound();
   const c = await getContent(locale);

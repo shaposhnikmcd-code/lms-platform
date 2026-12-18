@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import LinksClient from './_components/LinksClient';
 import { getTranslatedContent } from '@/lib/translate';
 import { buildPageMetadata } from '@/lib/seo';
@@ -17,6 +18,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function LinksPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const c = await getContent(locale);
   return <LinksClient content={c} />;
 }

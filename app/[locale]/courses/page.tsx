@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import { buildPageMetadata } from "@/lib/seo";
 import { PSYCHIATRY_COURSE } from "./psychiatry-basics/config";
 import { PSYCHOLOGY_COURSE } from "./psychology-basics/config";
@@ -99,6 +99,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function CoursesPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const t = await getTranslations("CoursesPage");
   const currency = getCurrency(locale);
 

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { isSitePageHidden } from "@/lib/sitePages";
 
@@ -12,7 +12,9 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
   return { title: t("partners"), description: t("underConstruction"), robots: { index: false, follow: true } };
 }
 
-export default async function PartnersPage() {
+export default async function PartnersPage({ params }: { params: Promise<{ locale: string }> }) {
+  const { locale } = await params;
+  setRequestLocale(locale);
   if (await isSitePageHidden('partners')) notFound();
   const t = await getTranslations("Common");
   return (

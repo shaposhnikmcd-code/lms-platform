@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import type { Metadata } from 'next';
 import prisma from '@/lib/prisma';
 import { buildPageMetadata } from '@/lib/seo';
@@ -37,6 +38,7 @@ export default async function GiftPage({
   searchParams: Promise<{ course?: string; bundle?: string; kind?: string; count?: string }>;
 }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const sp = await searchParams;
   const content = await getContent(locale);
   const [prices, bundles, validityMonths, consultationPackages, consultationsOnSite] = await Promise.all([

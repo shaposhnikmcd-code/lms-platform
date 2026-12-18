@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import { getTranslatedContent } from '@/lib/translate';
 import { buildPageMetadata } from '@/lib/seo';
 import type { Metadata } from 'next';
@@ -16,6 +17,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function OfferPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const c = await getContent(locale);
 
   return (

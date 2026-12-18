@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import { Link } from '@/i18n/navigation';
 import Image from 'next/image';
 import { FaBookOpen, FaPray, FaCrown } from 'react-icons/fa';
@@ -33,6 +34,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function BiblicalHeroesPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const c = await getContent(locale);
   const { price, oldPrice } = await getCoursePriceInfo('psychotherapy-of-biblical-heroes', Number(BIBLICAL_HEROES_COURSE.price));
 

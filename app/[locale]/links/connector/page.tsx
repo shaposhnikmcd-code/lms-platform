@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import type { Metadata } from 'next';
 import { getTranslatedContent } from '@/lib/translate';
 import { buildPageMetadata } from '@/lib/seo';
@@ -28,6 +29,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 export default async function ConnectorPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const [c, pricing, salesState] = await Promise.all([getContent(locale), getConnectorPricing(), getConnectorSalesState()]);
   const sales = connectorSalesForLocale(salesState, locale);
   const currency = getCurrency(locale);

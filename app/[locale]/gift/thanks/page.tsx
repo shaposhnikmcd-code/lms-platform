@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import type { Metadata } from 'next';
 import prisma from '@/lib/prisma';
 import { GIFT_ORDER_PREFIX, formatGiftDate } from '@/lib/giftCertificateRules';
@@ -27,6 +28,7 @@ export default async function GiftThanksPage({
   searchParams: Promise<{ order?: string }>;
 }) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const t = await getContent(locale);
   const { order } = await searchParams;
   const cert =

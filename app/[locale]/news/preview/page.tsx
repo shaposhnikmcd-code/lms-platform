@@ -9,6 +9,7 @@
 //
 // Force-dynamic — щоб уникнути ISR кешу і авто-publish мутацій під час превʼю.
 
+import { setRequestLocale } from "next-intl/server";
 import type { Metadata } from "next";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
@@ -91,6 +92,7 @@ export default async function NewsPreviewPage({
   if (role !== "ADMIN" && role !== "MANAGER") notFound();
 
   const { locale } = await params;
+  setRequestLocale(locale);
   const { source = "live", id = null } = await searchParams;
   const c = await getContent(locale);
 

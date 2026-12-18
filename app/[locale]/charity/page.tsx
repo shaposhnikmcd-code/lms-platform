@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import { buildPageMetadata } from "@/lib/seo";
 import CharityCard from "@/app/[locale]/courses/_components/CharityCard";
 
@@ -13,7 +13,9 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
   return buildPageMetadata({ locale, path: "/charity", title: t("charityTitle"), description: t("charitySubtitle") });
 }
 
-export default async function CharityPage() {
+export default async function CharityPage({ params }: { params: Promise<{ locale: string }> }) {
+  const { locale } = await params;
+  setRequestLocale(locale);
   const t = await getTranslations("CoursesPage");
 
   return (

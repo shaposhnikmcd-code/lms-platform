@@ -2,7 +2,7 @@ import Image from 'next/image';
 import { FaCalendarCheck, FaHeart } from 'react-icons/fa';
 import { Inter } from 'next/font/google';
 import type { Metadata } from 'next';
-import { getTranslations } from 'next-intl/server';
+import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { buildPageMetadata } from '@/lib/seo';
 
 const inter = Inter({ subsets: ['latin', 'cyrillic'] });
@@ -13,7 +13,9 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
   return buildPageMetadata({ locale, path: '/links/consultation', title: `${t('badge')} — ${t('name')}`, description: t('description') });
 }
 
-export default async function ConsultationPage() {
+export default async function ConsultationPage({ params }: { params: Promise<{ locale: string }> }) {
+  const { locale } = await params;
+  setRequestLocale(locale);
   const t = await getTranslations("ConsultationLink");
   return (
     <main className={`min-h-screen bg-gradient-to-br from-[#1C3A2E] to-[#2a4f3f] ${inter.className}`}>

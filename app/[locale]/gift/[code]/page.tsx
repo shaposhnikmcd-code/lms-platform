@@ -1,3 +1,4 @@
+import { setRequestLocale } from 'next-intl/server';
 import type { Metadata } from 'next';
 import { loadPublicGift } from '@/lib/giftCertificates';
 import { getTranslatedContent } from '@/lib/translate';
@@ -17,6 +18,7 @@ const getContent = getTranslatedContent(giftContent, 'gift-page', {
 
 export default async function GiftCodePage({ params }: { params: Promise<{ locale: string; code: string }> }) {
   const { locale, code } = await params;
+  setRequestLocale(locale);
   const t = await getContent(locale);
   const gift = await loadPublicGift(decodeURIComponent(code));
 

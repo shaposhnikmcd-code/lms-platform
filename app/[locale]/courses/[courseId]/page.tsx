@@ -1,3 +1,4 @@
+import { setRequestLocale } from "next-intl/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import prisma from "@/lib/prisma";
@@ -9,11 +10,12 @@ import CoursePricing from "./_components/CoursePricing";
 import CourseEnrolled from "./_components/CourseEnrolled";
 
 type Props = {
-  params: Promise<{ courseId: string }>;
+  params: Promise<{ courseId: string; locale: string }>;
 };
 
 export default async function CoursePage({ params }: Props) {
-  const { courseId } = await params;
+  const { courseId, locale } = await params;
+  setRequestLocale(locale);
   const session = await getServerSession(authOptions);
   const userId = (session?.user as any)?.id;
 

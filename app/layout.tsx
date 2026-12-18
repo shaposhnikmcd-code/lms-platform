@@ -1,6 +1,5 @@
 import Script from "next/script";
 import { Inter } from "next/font/google";
-import { getLocale } from "next-intl/server";
 import type { Metadata } from "next";
 import {
   DEFAULT_OG_IMAGE,
@@ -8,7 +7,6 @@ import {
   SITE_FULL_NAME_UK,
   SITE_NAME,
   SITE_URL,
-  normalizeLocale,
 } from "@/lib/seo";
 
 // Inter — variable font з повним діапазоном ваг 100..900. Завантажується через
@@ -61,32 +59,21 @@ export const metadata: Metadata = {
 };
 
 /**
- * `<html lang>` має відповідати активній локалі. Root layout не отримує `params`,
- * тому локаль беремо з next-intl (її проставляє middleware). Поза `[locale]`
- * (dashboard/auth) хедера немає — фолбек на `uk`, що коректно: dashboard uk-only.
+ * `<html lang>` тут СТАТИЧНИЙ — мова за замовчуванням (`uk`; dashboard/auth теж uk-only).
+ * Корінь не отримує `params`, а `getLocale()` читав заголовки запиту і робив динамічним
+ * (ƒ) увесь сайт — ISR публічних сторінок не працював. Для en/pl `lang` виправляє
+ * [HtmlLang](components/HtmlLang.tsx) у `[locale]/layout` ще до першого малювання.
  */
-async function resolveHtmlLang(): Promise<string> {
-  try {
-    return HTML_LANG[normalizeLocale(await getLocale())];
-  } catch (e) {
-    // Next сигналить «сторінка динамічна» через throw з полем `digest`. Проковтнути
-    // його не можна — інакше prerender падає замість того, щоб позначити роут ƒ.
-    if (e && typeof e === "object" && "digest" in e) throw e;
-    return HTML_LANG.uk;
-  }
-}
-
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   const gaId = process.env.NEXT_PUBLIC_GA_ID;
   const gtmId = process.env.NEXT_PUBLIC_GTM_ID;
-  const lang = await resolveHtmlLang();
 
   return (
-    <html lang={lang} className={inter.variable} suppressHydrationWarning>
+    <html lang={HTML_LANG.uk} className={inter.variable} suppressHydrationWarning>
       <head>
         {gaId && (
           <>

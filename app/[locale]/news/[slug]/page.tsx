@@ -1,3 +1,4 @@
+import { setRequestLocale } from "next-intl/server";
 import Image from "next/image";
 import type { Metadata } from "next";
 import prisma from "@/lib/prisma";
@@ -120,6 +121,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
 
 export default async function NewsItemPage({ params, searchParams }: Props) {
   const { slug, locale } = await params;
+  setRequestLocale(locale);
   const sp = searchParams ? await searchParams : {};
   const c = await getContent(locale);
 

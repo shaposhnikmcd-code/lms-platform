@@ -6,6 +6,7 @@
 ///   - Якщо revoked: червоний банер
 ///   - Посилання на курс або Річну програму
 
+import { setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import prisma from '@/lib/prisma';
@@ -48,6 +49,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function CertificateVerifyPage({ params }: Props) {
   const { locale, token } = await params;
+  setRequestLocale(locale);
 
   if (!token || token.length < 16) return notFound();
 
