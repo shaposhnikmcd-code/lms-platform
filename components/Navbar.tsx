@@ -4,19 +4,22 @@ import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Link, useRouter } from "@/i18n/navigation";
 import Image from "next/image";
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FaBars, FaTimes, FaChevronDown } from "react-icons/fa";
 import AuthButtons from "@/components/AuthButtons";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { useIntentPrefetch } from "@/lib/useIntentPrefetch";
+import { useViewTransitionNav } from "@/components/ViewTransitions";
 
 export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] }) {
   const pathname = usePathname();
   const router = useRouter();
-  // Клік по пункту підсвічує його одразу, не чекаючи відповіді сервера; наведення
-  // гріє лише статичні сторінки з вимкненим авто-prefetch (див. lib/useIntentPrefetch.ts).
-  const { intentProps, markPending, pendingHref } = useIntentPrefetch({ router, pathname });
+  // Наведення гріє лише статичні сторінки з вимкненим авто-prefetch (lib/useIntentPrefetch.ts).
+  const { intentProps } = useIntentPrefetch({ router });
+  // Куди людина щойно клікнула — пігулка переходить туди в тому ж згасанні, що й
+  // сторінка, не чекаючи адреси (components/ViewTransitions.tsx).
+  const pendingHref = useViewTransitionNav()?.pendingHref ?? null;
   const activePathname = pendingHref ?? pathname;
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -70,14 +73,11 @@ export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] })
 
   const isActive = (path: string) => isActivePath(path);
 
-  // Обробники пункту меню: оптимістична підсвітка — усім, передзавантаження на намір —
-  // лише warmOnIntent. `onClick` викликача (закрити меню) іде після підсвітки.
+  // Обробники пункту меню: передзавантаження на намір — лише warmOnIntent;
+  // `onClick` — закрити меню. Підсвітку після кліку веде ViewTransitions.
   const navLinkProps = (link: NavLink, onClick?: () => void) => ({
     ...(link.warmOnIntent ? intentProps(link.href) : {}),
-    onClick: (e: ReactMouseEvent<HTMLAnchorElement>) => {
-      markPending(link.href, e);
-      onClick?.();
-    },
+    ...(onClick ? { onClick } : {}),
   });
 
   const inlineCount = allLinks.length - overflowCount;
@@ -85,6 +85,10 @@ export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] })
   const dropdownLinks = allLinks.slice(inlineCount);
   const showMore = dropdownLinks.length > 0;
   const isMoreActive = dropdownLinks.some((l) => isActivePath(l.href));
+  // «Пігулка» активного пункту має власне імʼя переходу: браузер веде її від старого
+  // пункту до нового, поки сторінка під нею згасає. Імʼя — рівно на ОДНОМУ видимому
+  // елементі (два однакові імена скасували б перехід): активний пункт рядка або «Ще».
+  const pillStyle = { viewTransitionName: "nav-pill" } as const;
 
   // Динамічний overflow: вимірюємо ширину кожного посилання + кнопки "Ще"
   // у прихованому контейнері, рахуємо скільки вліземо в доступну ширину.
@@ -200,6 +204,7 @@ export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] })
                   href={link.href}
                   prefetch={link.prefetch}
                   {...navLinkProps(link)}
+                  style={isActivePath(link.href) ? pillStyle : undefined}
                   className={linkClass(link.href)}
                 >
                   {link.label}
@@ -213,6 +218,7 @@ export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] })
                     onClick={() => setMoreOpen((v) => !v)}
                     aria-haspopup="menu"
                     aria-expanded={moreOpen}
+                    style={isMoreActive ? pillStyle : undefined}
                     className={`px-2 py-1 transition-all duration-300 rounded-md whitespace-nowrap inline-flex items-center gap-1 ${
                       isMoreActive || moreOpen
                         ? "bg-[#1C3A2E] text-white"

@@ -5,7 +5,6 @@ import { authOptions } from '@/lib/auth';
 import SessionProviderWrapper from '@/components/SessionProviderWrapper';
 import RoleSwitcher from '@/components/RoleSwitcher';
 import DashboardBackButton from '@/components/DashboardBackButton';
-import PageTransition from '@/components/PageTransition';
 
 export default async function DashboardLayout({
   children,
@@ -27,8 +26,7 @@ export default async function DashboardLayout({
           </div>
         </header>
         <DashboardBackButton />
-        {/* Поява вмісту — лише зона сторінки; шапка й кнопка «Назад» стоять поза нею. */}
-        <PageTransition>{children}</PageTransition>
+        {children}
       </div>
     </SessionProviderWrapper>
   );

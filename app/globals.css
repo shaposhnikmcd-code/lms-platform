@@ -218,63 +218,87 @@ nav {
   }
 }
 
-/* ===== ПОЯВА СТОРІНКИ (200 мс) =====
-   Носій — components/PageTransition.tsx (обгортка зони вмісту з key = шлях без мови).
-   Без неї відкриття сторінки — жорсткий кадр: Next міняє вміст миттєво, око читає
-   це як смикання.
+/* ===== ПЕРЕХІД МІЖ СТОРІНКАМИ — ПЕРЕХРЕСНЕ ЗГАСАННЯ (View Transitions) =====
+   Носій — components/ViewTransitions.tsx. Нова сторінка проявляється ПОВЕРХ
+   старої, а стара під нею стоїть непрозорою до кінця: між ними ніколи не видно
+   світлого фону — темний hero не блимає світлим. Без зсуву й масштабу: лише
+   прозорість, спокійно.
 
-   ⚠️ БЕЗ `forwards`, без залишкового transform і без `will-change` — навмисно.
-   Елемент із transform стає containing block для своїх `position: fixed` нащадків:
-   утриманий кадр назавжди перевʼязав би до обгортки вікна оплати, кнопку «Назад»,
-   тости. Тут два кадри — і після 200 мс на вузлі не лишається жодної властивості.
-   `opacity: 0.01`, а не 0: шар лишається на композиторі, без мікро-зриву на першому
-   кадрі. `translate3d` — зсув на GPU без перерахунку розкладки.
-
-   `--fade` — лише прозорість, без зсуву: там, де в контенті з першого кадру стоїть
-   `fixed`-елемент (кнопка «Назад» `.back-btn` на сторінках курсів, слот тосту
-   `#bundle-toast-slot` в адмінці пакетів) — інакше він 200 мс рахувався б від
-   обгортки і стрибнув би на місце, — і на /courses (тюнер пакетів міряє розмір на
-   маунті, див. PageTransition). Прозорість containing block не створює. */
-@keyframes uimp-page-enter {
-  from { opacity: 0.01; transform: translate3d(0, 4px, 0); }
-  to   { opacity: 1;    transform: none; }
+   ⚠️ ЧОМУ НЕ ТИПОВЕ ЗГАСАННЯ БРАУЗЕРА. Типово стара гасне (1→0), нова
+   проявляється (0→1), і вони складаються (`plus-lighter`) — це вірно, лише поки
+   обидві анімації йдуть кадр у кадр. На знятих кадрах (скринкаст, одразу після
+   коміту, коли основний потік зайнятий) смуга hero на мить ставала на 58 % яскравішою —
+   найімовірніше, дві анімації розійшлись. Одна анімація (лише нова, звичайне
+   накладання) такої розбіжності не має в принципі: кадр завжди між старою й
+   новою. */
+::view-transition-old(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
-@keyframes uimp-page-fade {
-  from { opacity: 0.01; }
-  to   { opacity: 1; }
+::view-transition-new(root) {
+  animation: uimp-vt-in 260ms cubic-bezier(.2, .1, .2, 1) both;
+  mix-blend-mode: normal;
 }
-.uimp-page-enter {
-  animation: uimp-page-enter 200ms cubic-bezier(.2, .1, .2, 1);
-}
-.uimp-page-enter--fade,
-.uimp-page-enter:has(.back-btn, #bundle-toast-slot) {
-  animation-name: uimp-page-fade;
-}
-
-/* ===== СКЕЛЕТ НЕ СПАЛАХУЄ =====
-   loading.tsx показує скелет і на швидкому переході (кеш роутера, prefetch) — це
-   читається не як «вантажиться», а як спалах сірого між двома готовими сторінками.
-   Скелет стоїть у розмітці з першої мілісекунди, але прозорий 120 мс: встигла
-   сторінка — його не видно зовсім; не встигла — плавно проявляється.
-   Корінь скелета знаходимо за його ж класом `.uimp-skel` (розмітку loading.tsx не
-   чіпаємо; на справжніх сторінках цього класу нема). Тут `forwards` потрібен — база
-   `opacity: 0`; transform правило не чіпає, тож `fixed` не зачіпає. */
-@keyframes uimp-skeleton-reveal {
+@keyframes uimp-vt-in {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-.uimp-page-enter > :has(.uimp-skel) {
-  opacity: 0;
-  animation: uimp-skeleton-reveal 200ms ease 120ms forwards;
+
+/* Шапка — нерухома: власне імʼя виймає її зі згасання сторінки, а без анімації
+   вона одразу показує новий стан (мова, вхід). */
+body > nav {
+  view-transition-name: site-header;
+}
+::view-transition-group(site-header) { animation: none; }
+::view-transition-old(site-header) { display: none; }
+::view-transition-new(site-header) { animation: none; }
+
+/* Пігулка активного пункту меню пливе від старого пункту до нового (імʼя ставить
+   Navbar на активному пункті) з першого кадру після кліку — коротше за згасання
+   сторінки, яке йде слідом (components/ViewTransitions.tsx). */
+::view-transition-group(nav-pill),
+::view-transition-old(nav-pill),
+::view-transition-new(nav-pill) {
+  animation-duration: 180ms;
+  animation-timing-function: cubic-bezier(.2, .1, .2, 1);
+}
+/* Підписи старого й нового пункту в пігулці змінюються звичайним згасанням браузера
+   (обидва знімки непрозорі й однакового тла). `height: 100%` — пігулка не росте
+   вгору-вниз, коли сусідній пункт ширший: тягнеться лише по ширині. */
+::view-transition-old(nav-pill),
+::view-transition-new(nav-pill) {
+  height: 100%;
+}
+/* Поки йде перехід, пункти меню не мають власних CSS-переходів кольору (300 мс):
+   інакше на старому місці ще 300 мс догасав би «привид» пігулки. */
+:root:active-view-transition nav a {
+  transition: none;
 }
 
-/* «Зменшити рух» гасить обидві появи назвою: для скелета мало скоротити тривалість —
-   затримка 120 мс лишилась би, і він стрибав би у видимість. */
+/* Сервер думає довше за 300 мс (динамічна сторінка) — замість скелета тонка
+   золота лінія вгорі; стара сторінка тим часом жива. */
+@keyframes uimp-nav-progress {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(0.9); }
+}
+.uimp-nav-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #D4A843;
+  z-index: 70;
+  transform-origin: left;
+  pointer-events: none;
+  animation: uimp-nav-progress 6s cubic-bezier(.1, .6, .2, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .uimp-page-enter,
-  .uimp-page-enter > :has(.uimp-skel) {
-    animation: none;
-    opacity: 1;
-    transform: none;
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
+  .uimp-nav-progress { animation: none; transform: scaleX(0.6); }
 }

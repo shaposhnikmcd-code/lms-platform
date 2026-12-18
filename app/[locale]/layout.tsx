@@ -8,7 +8,7 @@ import Footer from "@/components/Footer";
 import CookieBanner from "@/components/CookieBanner";
 import { getHiddenSitePaths } from "@/lib/sitePages";
 import HtmlLang from "@/components/HtmlLang";
-import PageTransition from "@/components/PageTransition";
+import ViewTransitions from "@/components/ViewTransitions";
 import { HTML_LANG, normalizeLocale } from "@/lib/seo";
 import "../globals.css";
 
@@ -46,14 +46,14 @@ export default async function LocaleLayout({
     <NextIntlClientProvider locale={locale} messages={messages}>
       <HtmlLang lang={HTML_LANG[normalizeLocale(locale)]} />
       <SessionProviderWrapper>
-        <Navbar hiddenPaths={hiddenPaths} />
-        {/* Поява вмісту — лише зона сторінки: Navbar і Footer не перемонтовуються.
-            /courses — лише прозорістю (тюнер пакетів міряє на маунті). */}
-        <main className="flex-1">
-          <PageTransition fadeOnlyPaths={["/courses"]}>{children}</PageTransition>
-        </main>
-        <Footer />
-        <CookieBanner />
+        {/* Перехресне згасання сторінок (View Transitions): перехоплює кліки по Link
+            з @/i18n/navigation, шапка нерухома, пігулка меню пливе (components/ViewTransitions.tsx). */}
+        <ViewTransitions>
+          <Navbar hiddenPaths={hiddenPaths} />
+          <main className="flex-1">{children}</main>
+          <Footer />
+          <CookieBanner />
+        </ViewTransitions>
       </SessionProviderWrapper>
     </NextIntlClientProvider>
   );
