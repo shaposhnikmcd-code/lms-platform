@@ -8,6 +8,7 @@ import Footer from "@/components/Footer";
 import CookieBanner from "@/components/CookieBanner";
 import { getHiddenSitePaths } from "@/lib/sitePages";
 import HtmlLang from "@/components/HtmlLang";
+import PageTransition from "@/components/PageTransition";
 import { HTML_LANG, normalizeLocale } from "@/lib/seo";
 import "../globals.css";
 
@@ -46,7 +47,11 @@ export default async function LocaleLayout({
       <HtmlLang lang={HTML_LANG[normalizeLocale(locale)]} />
       <SessionProviderWrapper>
         <Navbar hiddenPaths={hiddenPaths} />
-        <main className="flex-1">{children}</main>
+        {/* Поява вмісту — лише зона сторінки: Navbar і Footer не перемонтовуються.
+            /courses — лише прозорістю (тюнер пакетів міряє на маунті). */}
+        <main className="flex-1">
+          <PageTransition fadeOnlyPaths={["/courses"]}>{children}</PageTransition>
+        </main>
         <Footer />
         <CookieBanner />
       </SessionProviderWrapper>

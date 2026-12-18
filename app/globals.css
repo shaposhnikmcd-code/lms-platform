@@ -217,3 +217,64 @@ nav {
     max-width: 340px;
   }
 }
+
+/* ===== ПОЯВА СТОРІНКИ (200 мс) =====
+   Носій — components/PageTransition.tsx (обгортка зони вмісту з key = шлях без мови).
+   Без неї відкриття сторінки — жорсткий кадр: Next міняє вміст миттєво, око читає
+   це як смикання.
+
+   ⚠️ БЕЗ `forwards`, без залишкового transform і без `will-change` — навмисно.
+   Елемент із transform стає containing block для своїх `position: fixed` нащадків:
+   утриманий кадр назавжди перевʼязав би до обгортки вікна оплати, кнопку «Назад»,
+   тости. Тут два кадри — і після 200 мс на вузлі не лишається жодної властивості.
+   `opacity: 0.01`, а не 0: шар лишається на композиторі, без мікро-зриву на першому
+   кадрі. `translate3d` — зсув на GPU без перерахунку розкладки.
+
+   `--fade` — лише прозорість, без зсуву: там, де в контенті з першого кадру стоїть
+   `fixed`-елемент (кнопка «Назад» `.back-btn` на сторінках курсів, слот тосту
+   `#bundle-toast-slot` в адмінці пакетів) — інакше він 200 мс рахувався б від
+   обгортки і стрибнув би на місце, — і на /courses (тюнер пакетів міряє розмір на
+   маунті, див. PageTransition). Прозорість containing block не створює. */
+@keyframes uimp-page-enter {
+  from { opacity: 0.01; transform: translate3d(0, 4px, 0); }
+  to   { opacity: 1;    transform: none; }
+}
+@keyframes uimp-page-fade {
+  from { opacity: 0.01; }
+  to   { opacity: 1; }
+}
+.uimp-page-enter {
+  animation: uimp-page-enter 200ms cubic-bezier(.2, .1, .2, 1);
+}
+.uimp-page-enter--fade,
+.uimp-page-enter:has(.back-btn, #bundle-toast-slot) {
+  animation-name: uimp-page-fade;
+}
+
+/* ===== СКЕЛЕТ НЕ СПАЛАХУЄ =====
+   loading.tsx показує скелет і на швидкому переході (кеш роутера, prefetch) — це
+   читається не як «вантажиться», а як спалах сірого між двома готовими сторінками.
+   Скелет стоїть у розмітці з першої мілісекунди, але прозорий 120 мс: встигла
+   сторінка — його не видно зовсім; не встигла — плавно проявляється.
+   Корінь скелета знаходимо за його ж класом `.uimp-skel` (розмітку loading.tsx не
+   чіпаємо; на справжніх сторінках цього класу нема). Тут `forwards` потрібен — база
+   `opacity: 0`; transform правило не чіпає, тож `fixed` не зачіпає. */
+@keyframes uimp-skeleton-reveal {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.uimp-page-enter > :has(.uimp-skel) {
+  opacity: 0;
+  animation: uimp-skeleton-reveal 200ms ease 120ms forwards;
+}
+
+/* «Зменшити рух» гасить обидві появи назвою: для скелета мало скоротити тривалість —
+   затримка 120 мс лишилась би, і він стрибав би у видимість. */
+@media (prefers-reduced-motion: reduce) {
+  .uimp-page-enter,
+  .uimp-page-enter > :has(.uimp-skel) {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
