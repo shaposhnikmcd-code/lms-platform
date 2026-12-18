@@ -2,16 +2,22 @@
 
 import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { Link } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { FaBars, FaTimes, FaChevronDown } from "react-icons/fa";
 import AuthButtons from "@/components/AuthButtons";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
+import { useIntentPrefetch } from "@/lib/useIntentPrefetch";
 
 export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] }) {
   const pathname = usePathname();
+  const router = useRouter();
+  // Клік по пункту підсвічує його одразу, не чекаючи відповіді сервера; наведення
+  // гріє лише статичні сторінки з вимкненим авто-prefetch (див. lib/useIntentPrefetch.ts).
+  const { intentProps, markPending, pendingHref } = useIntentPrefetch({ router, pathname });
+  const activePathname = pendingHref ?? pathname;
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -26,7 +32,7 @@ export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] })
   useEffect(() => { setMounted(true); }, []);
 
   const isActivePath = (path: string) => {
-    const clean = pathname.replace(/^\/(uk|pl|en)/, '') || '/';
+    const clean = activePathname.replace(/^\/(uk|pl|en)/, '') || '/';
     if (path === '/') return clean === '/';
     return clean === path || clean.startsWith(path + '/');
   };
@@ -41,7 +47,10 @@ export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] })
   // prefetch=false для рідко відвідуваних сторінок: клієнт все ще отримає їх
   // при кліку (лише +100-300 ms), але сервер не буде довбаним RSC-prefetch-ами
   // на кожен візит (було до 15 _rsc= на сторінку).
-  type NavLink = { href: string; label: string; prefetch?: false };
+  // warmOnIntent — сторінка статична (ISR, віддається з CDN без функції й бази), тож
+  // її можна передзавантажити на НАВЕДЕННЯ; авто-prefetch у видимій зоні лишається
+  // вимкненим. /gift — динамічна (ціни й перемикачі на кожен запит), її не гріємо.
+  type NavLink = { href: string; label: string; prefetch?: false; warmOnIntent?: true };
 
   // Порядок від найважливішого до найменш — overflow тікає у "Ще" з кінця.
   // Сторінки, сховані адміном («Сторінки сайту» на головній адмінки), у меню не потрапляють.
@@ -54,12 +63,22 @@ export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] })
     { href: "/gift", label: t("gift"), prefetch: false },
     { href: "/news", label: t("news") },
     { href: "/contacts", label: t("contacts") },
-    { href: "/charity", label: t("charity"), prefetch: false },
-    { href: "/partners", label: t("partners"), prefetch: false },
-    { href: "/additional-materials", label: t("additionalMaterials"), prefetch: false },
+    { href: "/charity", label: t("charity"), prefetch: false, warmOnIntent: true },
+    { href: "/partners", label: t("partners"), prefetch: false, warmOnIntent: true },
+    { href: "/additional-materials", label: t("additionalMaterials"), prefetch: false, warmOnIntent: true },
   ] as NavLink[]).filter((l) => !hiddenPaths.includes(l.href));
 
   const isActive = (path: string) => isActivePath(path);
+
+  // Обробники пункту меню: оптимістична підсвітка — усім, передзавантаження на намір —
+  // лише warmOnIntent. `onClick` викликача (закрити меню) іде після підсвітки.
+  const navLinkProps = (link: NavLink, onClick?: () => void) => ({
+    ...(link.warmOnIntent ? intentProps(link.href) : {}),
+    onClick: (e: ReactMouseEvent<HTMLAnchorElement>) => {
+      markPending(link.href, e);
+      onClick?.();
+    },
+  });
 
   const inlineCount = allLinks.length - overflowCount;
   const inlineLinks = allLinks.slice(0, inlineCount);
@@ -180,6 +199,7 @@ export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] })
                   key={link.href}
                   href={link.href}
                   prefetch={link.prefetch}
+                  {...navLinkProps(link)}
                   className={linkClass(link.href)}
                 >
                   {link.label}
@@ -225,7 +245,7 @@ export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] })
                           href={link.href}
                           prefetch={link.prefetch}
                           role="menuitem"
-                          onClick={() => setMoreOpen(false)}
+                          {...navLinkProps(link, () => setMoreOpen(false))}
                           className={`block px-4 py-2 text-sm whitespace-nowrap transition-colors ${
                             isActivePath(link.href)
                               ? "bg-[#1C3A2E] text-white"
@@ -323,7 +343,7 @@ export default function Navbar({ hiddenPaths = [] }: { hiddenPaths?: string[] })
               key={link.href}
               href={link.href}
               prefetch={link.prefetch}
-              onClick={() => setMenuOpen(false)}
+              {...navLinkProps(link, () => setMenuOpen(false))}
               style={{
                 display: 'block',
                 padding: '10px 14px',
