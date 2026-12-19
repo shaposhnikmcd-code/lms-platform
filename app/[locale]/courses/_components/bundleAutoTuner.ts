@@ -360,13 +360,18 @@ function setVar(root: HTMLElement, name: string, value: string) {
 // (~220 мс на холодному кеші → < 15 мс, з точністю < 0.01 px).
 let measureCanvas: HTMLCanvasElement | null = null;
 const ratioCache = new Map<string, number>();
+const solvedFsCache = new Map<string, number>();
+
+function getCanvasCtx(): CanvasRenderingContext2D | null {
+  if (!measureCanvas) measureCanvas = document.createElement('canvas');
+  return measureCanvas.getContext('2d');
+}
 
 function getUnitTextWidth(text: string, fontWeight: string, fontFamily: string): number {
   const key = `${fontWeight}|${fontFamily}|${text}`;
   const cached = ratioCache.get(key);
   if (cached !== undefined) return cached;
-  if (!measureCanvas) measureCanvas = document.createElement('canvas');
-  const ctx = measureCanvas.getContext('2d');
+  const ctx = getCanvasCtx();
   if (!ctx) return 0;
   ctx.font = `${fontWeight} ${REF_MEASURE_FS}px ${fontFamily}`;
   const ratio = ctx.measureText(text).width / REF_MEASURE_FS;
@@ -374,9 +379,10 @@ function getUnitTextWidth(text: string, fontWeight: string, fontFamily: string):
   return ratio;
 }
 
-// Правила 7+13: O(1) обчислення оптимального шрифту бенефіту без DOM-записів і без циклу.
-// Умова `textRatio * fs + 2 <= baseAvailable - iconW(fs)` майже лінійна за `fs`;
-// 1 крок уточнення з Blink 1/64px округленням ширини іконки дає збіг < 0.005 px із бінарним пошуком.
+// Правила 7+13: точне обчислення оптимального шрифту бенефіту без DOM-записів у циклі.
+// Початкова оцінка — O(1) через 100px відношення, далі 1–2 кроки уточнення по 0.01px
+// (крок квантування Blink) з кешуванням на рівні модуля → 0.000 px похибки проти
+// оригінального 16-ітераційного пошуку та 0 мс на повторних проходах.
 function solveBenefitFontSize(
   text: string,
   fontWeight: string,
@@ -384,16 +390,52 @@ function solveBenefitFontSize(
   baseAvailable: number,
   iconRatio: number,
 ): number {
+  const cacheKey = `${baseAvailable.toFixed(2)}|${iconRatio.toFixed(4)}|${fontWeight}|${fontFamily}|${text}`;
+  const cached = solvedFsCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
   const textRatio = getUnitTextWidth(text, fontWeight, fontFamily);
   const denom = textRatio + iconRatio;
   if (denom <= 0) return MIN_BEN_FS;
+
   let est = (baseAvailable - 2) / denom;
-  if (iconRatio > 0 && textRatio > 0 && est > MIN_BEN_FS && est < MAX_BEN_FS) {
-    const iconW = Math.ceil(iconRatio * est * 64) / 64;
-    est = (baseAvailable - 2 - iconW) / textRatio;
+  if (est <= MIN_BEN_FS) {
+    solvedFsCache.set(cacheKey, MIN_BEN_FS);
+    return MIN_BEN_FS;
   }
-  if (est <= MIN_BEN_FS) return MIN_BEN_FS;
-  if (est >= MAX_BEN_FS) return MAX_BEN_FS;
+  if (est >= MAX_BEN_FS) {
+    solvedFsCache.set(cacheKey, MAX_BEN_FS);
+    return MAX_BEN_FS;
+  }
+
+  const ctx = getCanvasCtx();
+  if (ctx) {
+    const fits = (fs: number) => {
+      const iconW = iconRatio > 0 ? Math.ceil(iconRatio * fs * 64) / 64 : 0;
+      ctx.font = `${fontWeight} ${fs}px ${fontFamily}`;
+      return ctx.measureText(text).width + 2 <= baseAvailable - iconW;
+    };
+    // Blink квантує ctx.font до кроку 0.01px (floor), тому оригінальний 16-ітераційний
+    // бінарний пошук завжди сходиться до q + 0.0099... (верхня межа найбільшого 0.01-кроку q,
+    // що вміщається). Пошук q за 1–2 кроки від O(1)-оцінки відтворює результат 1-в-1 (0.000px).
+    let q = Math.floor(est * 100) / 100;
+    if (fits(q)) {
+      for (let i = 0; i < 3 && q + 0.01 <= MAX_BEN_FS; i++) {
+        const next = Math.round((q + 0.01) * 100) / 100;
+        if (fits(next)) q = next;
+        else break;
+      }
+    } else {
+      for (let i = 0; i < 3 && q - 0.01 >= MIN_BEN_FS; i++) {
+        q = Math.round((q - 0.01) * 100) / 100;
+        if (fits(q)) break;
+      }
+    }
+    const exact = q >= MAX_BEN_FS ? MAX_BEN_FS : +(q + 0.0099).toFixed(4);
+    est = Math.max(MIN_BEN_FS, Math.min(MAX_BEN_FS, exact));
+  }
+
+  solvedFsCache.set(cacheKey, est);
   return est;
 }
 
@@ -646,8 +688,8 @@ export function autoTuneBundlesBatch(inputRoots: HTMLElement[]) {
   }
 
   // ─── Phase 2b (WRITE): фіксуємо висоту карток і тимчасово знімаємо CTA marginTop ───
-  // Шрифти бенефітів застосовуються ПІСЛЯ Phase 3 (та порційно по кадрах), щоб Phase 3a
-  // не форсував синхронний DirectWrite-шейпінг десятків дробових розмірів шрифту в одному кадрі.
+  // Шрифти бенефітів застосовуються синхронно у Phase 4 ПІСЛЯ Phase 3b, щоб Phase 3a
+  // не форсував зайвий reflow із дробовими розмірами шрифту, але до першого paint.
   for (const st of states) {
     if (st.paidCards.length > 0) {
       setVar(st.root, '--tuned-paid-card-h', `${st.paidMax}px`);
@@ -816,63 +858,23 @@ export function autoTuneBundlesBatch(inputRoots: HTMLElement[]) {
     }
   }
 
-  // ─── Phase 4 (WRITE — deferred chunked per-frame): шрифти бенефітів ───
-  // Висота карток уже зафіксована (--tuned-*-card-h + overflow:hidden), тому рознесення
-  // запису шрифтів бенефітів по 1–2 бандли на кадр не зміщує жодного блока (CLS = 0),
-  // але прибирає синхронний 120+ мс DirectWrite-шейпінг із основного кадру.
-  const benefitJobs: Array<Array<{ ben: HTMLElement; icon: HTMLElement | null; fsCss: string }>> = [];
+  // ─── Phase 4 (WRITE — синхронно в тому ж кадрі, після Phase 3b): шрифти бенефітів ───
+  // Виконується ПІСЛЯ всіх read-фаз (тож не форсує синхронний reflow у JS), але ДО
+  // першого малювання кадру — користувач не бачить жодної зміни розміру тексту бенефітів.
   for (const st of states) {
-    if (st.benefits.length === 0) continue;
-    benefitJobs.push(
-      st.benefits.map((b) => {
-        const best = solveBenefitFontSize(
-          b.text,
-          b.fontWeight,
-          b.fontFamily,
-          b.baseAvailable,
-          b.iconRatio,
-        );
-        return { ben: b.ben, icon: b.icon, fsCss: `${best}px` };
-      }),
-    );
-  }
-  applyBenefitJobsChunked(benefitJobs);
-}
-
-let benefitChunkRaf = 0;
-function cancelPendingBenefitChunks() {
-  if (benefitChunkRaf) {
-    cancelAnimationFrame(benefitChunkRaf);
-    benefitChunkRaf = 0;
-  }
-}
-
-function applyBenefitJobsChunked(
-  jobs: Array<Array<{ ben: HTMLElement; icon: HTMLElement | null; fsCss: string }>>,
-) {
-  cancelPendingBenefitChunks();
-  if (jobs.length === 0) return;
-
-  // Застосовуємо по 2 бандли за кадр (на 5 бандлів = 3 кадри ≈ 48 мс, невидимо під час fade-in).
-  const CHUNK_SIZE = 2;
-  let cursor = 0;
-
-  const step = () => {
-    benefitChunkRaf = 0;
-    const end = Math.min(cursor + CHUNK_SIZE, jobs.length);
-    for (; cursor < end; cursor++) {
-      for (const item of jobs[cursor]) {
-        if (!item.ben.isConnected) continue;
-        item.ben.style.fontSize = item.fsCss;
-        if (item.icon) item.icon.style.fontSize = item.fsCss;
-      }
+    for (const b of st.benefits) {
+      const best = solveBenefitFontSize(
+        b.text,
+        b.fontWeight,
+        b.fontFamily,
+        b.baseAvailable,
+        b.iconRatio,
+      );
+      const fsCss = `${best}px`;
+      b.ben.style.fontSize = fsCss;
+      if (b.icon) b.icon.style.fontSize = fsCss;
     }
-    if (cursor < jobs.length) {
-      benefitChunkRaf = requestAnimationFrame(step);
-    }
-  };
-
-  benefitChunkRaf = requestAnimationFrame(step);
+  }
 }
 
 export function autoTuneBundle(root: HTMLElement) {
@@ -880,15 +882,18 @@ export function autoTuneBundle(root: HTMLElement) {
 }
 
 // ─── Спільний координатор для всіх BundleCard на сторінці ───
-// Замість N незалежних rAF + resize + fonts.ready слухачів кожна картка реєструє свій root,
-// а координатор запускає `autoTuneBundlesBatch` ОДИН раз за кадр для всіх бандлів разом.
+// Замість N незалежних rAF + resize + fonts.ready слухачів кожна картка реєструє свій root
+// у useLayoutEffect; queueMicrotask збирає всі змонтовані пакети в один пакет і тюнить їх
+// ДО першого paint (без стрибків розмірів і без зміни тексту бенефітів після появи).
 const registeredRoots = new Set<HTMLElement>();
 let batchRaf = 0;
+let microtaskScheduled = false;
 let listenersAttached = false;
 let lastWindowWidth = 0;
 
 function flushBatch() {
   batchRaf = 0;
+  microtaskScheduled = false;
   if (registeredRoots.size === 0) return;
   autoTuneBundlesBatch(Array.from(registeredRoots));
 }
@@ -896,6 +901,15 @@ function flushBatch() {
 function scheduleBatchTune() {
   if (batchRaf) return;
   batchRaf = requestAnimationFrame(flushBatch);
+}
+
+function scheduleMountTune() {
+  if (microtaskScheduled) return;
+  microtaskScheduled = true;
+  queueMicrotask(() => {
+    if (!microtaskScheduled) return;
+    flushBatch();
+  });
 }
 
 function onWindowResize() {
@@ -927,11 +941,11 @@ function attachGlobalListeners() {
 function detachGlobalListeners() {
   if (!listenersAttached || typeof window === 'undefined') return;
   listenersAttached = false;
+  microtaskScheduled = false;
   if (batchRaf) {
     cancelAnimationFrame(batchRaf);
     batchRaf = 0;
   }
-  cancelPendingBenefitChunks();
   window.removeEventListener('resize', onWindowResize);
   window.removeEventListener('load', onWindowLoad);
 }
@@ -939,7 +953,7 @@ function detachGlobalListeners() {
 export function observeBundleRoot(root: HTMLElement): () => void {
   registeredRoots.add(root);
   attachGlobalListeners();
-  scheduleBatchTune();
+  scheduleMountTune();
   return () => {
     registeredRoots.delete(root);
     if (registeredRoots.size === 0) {

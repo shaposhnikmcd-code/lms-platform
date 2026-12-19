@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { Link } from '@/i18n/navigation';
 import CoursePurchaseModal from '@/components/CoursePurchaseModal';
 import { observeBundleRoot } from './bundleAutoTuner';
 import { formatPrice } from '@/lib/currency';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const sysFont = '-apple-system, BlinkMacSystemFont, sans-serif';
 const CARD_BG = '#1e3d2e';
@@ -298,7 +300,7 @@ export default function BundleCard({
     </div>
   );
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     return observeBundleRoot(root);
