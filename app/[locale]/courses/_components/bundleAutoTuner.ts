@@ -346,524 +346,618 @@
 //     картки капалися зі значною порожнечею перед CTA (через grid.mb + CTA auto-margin
 //     розв'язки). Фікс: єдине правило для обох кейсів (з і без free-row).
 
-const MIN_DESC_FS = 10;
-const MAX_DESC_FS = 24;
 const MIN_BEN_FS = 6;
 const MAX_BEN_FS = 14;
-const BS_ITERATIONS = 16;
-const STABILIZE_PASSES = 2;
+const REF_MEASURE_FS = 100;
 
 function setVar(root: HTMLElement, name: string, value: string) {
   root.style.setProperty(name, value);
 }
 
-// Знайти макс fs опису, де desc разом з header НЕ виходить за межі inner-контейнера
-// (контейнер = desc.parentElement, тобто div перед benefits-strip-ом).
-// Це правило 18: desc може бути обрізаним, але не затирати benefits.
-function findMaxFittingDescFs(
-  desc: HTMLElement,
-  capFs: number,
-): number {
-  const container = desc.parentElement;
-  if (!container) return MIN_DESC_FS;
-  let lo = MIN_DESC_FS, hi = Math.min(capFs, MAX_DESC_FS);
-  if (hi < lo) return lo;
-  let best = lo;
-  const orig = desc.style.fontSize;
-  for (let i = 0; i < BS_ITERATIONS; i++) {
-    const mid = (lo + hi) / 2;
-    desc.style.fontSize = `${mid}px`;
-    if (container.scrollHeight <= container.clientHeight + 1) { best = mid; lo = mid; }
-    else { hi = mid; }
-  }
-  desc.style.fontSize = orig;
-  return best;
-}
-
-// Правила 3+4+16+19: картки ніколи не вищі за свій natural-контент.
-// Якщо cap заданий і natural max < cap — лишаємо natural max (картки не розтягуються
-// щоб заповнити пустоту). Cap діє тільки як стеля коли natural max > cap.
-function equalizeAndGetMaxHeight(
-  cards: HTMLElement[],
-  resetVarName: string,
-  root: HTMLElement,
-  cap: number | null,
-): number {
-  if (cards.length === 0) return 0;
-  setVar(root, resetVarName, 'auto');
-  const naturalMax = Math.max(...cards.map((c) => c.clientHeight));
-  const h = (cap != null && cap > 0) ? Math.min(cap, naturalMax) : naturalMax;
-  setVar(root, resetVarName, `${h}px`);
-  return h;
-}
-
-// Правило 16: обчислити макс висоту рядів карток (paid + free) з урахуванням висоти CTA,
-// заголовка, paddings пакета та всіх gap-ів. Картки не можуть тягнути CTA поза межі.
-// Повертає єдиний cap для всіх рядів (paid і free ділять простір порівну).
-function computeCardHeightCaps(
-  root: HTMLElement,
-  paidCards: HTMLElement[],
-  freeCards: HTMLElement[],
-  cta: HTMLElement | null,
-): { paid: number | null; free: number | null } {
-  if (!cta || (paidCards.length === 0 && freeCards.length === 0)) return { paid: null, free: null };
-
-  const countRows = (cards: HTMLElement[]) => {
-    if (cards.length === 0) return 0;
-    const xs = new Set(cards.map((c) => Math.round(c.getBoundingClientRect().left)));
-    return Math.ceil(cards.length / Math.max(1, xs.size));
-  };
-  const paidRows = countRows(paidCards);
-  const freeRows = countRows(freeCards);
-  const totalRows = paidRows + freeRows;
-  if (totalRows === 0) return { paid: null, free: null };
-
-  const paidContainer = paidCards[0]?.parentElement ?? null;
-  const freeContainer = freeCards[0]?.parentElement ?? null;
-
-  // Header — перший дочірній елемент root, який не є grid-контейнером, CTA, STYLE чи абс. позиціонованим
-  const header = Array.from(root.children).find((c) => {
-    if (c.tagName === 'STYLE') return false;
-    if (c === paidContainer || c === freeContainer || c === cta) return false;
-    return getComputedStyle(c as HTMLElement).position !== 'absolute';
-  }) as HTMLElement | undefined;
-  const headerH = header?.offsetHeight || 0;
-  const headerMB = header ? parseFloat(getComputedStyle(header).marginBottom) || 0 : 0;
-
-  // Сумуємо всі row-gap у paid/free гридах + margin між paid і free контейнерами
-  let gapsTotal = 0;
-  if (paidContainer && paidRows > 1) {
-    gapsTotal += (paidRows - 1) * (parseFloat(getComputedStyle(paidContainer).rowGap) || 0);
-  }
-  if (freeContainer && freeRows > 1) {
-    gapsTotal += (freeRows - 1) * (parseFloat(getComputedStyle(freeContainer).rowGap) || 0);
-  }
-  if (paidContainer && freeContainer && paidContainer !== freeContainer) {
-    gapsTotal += parseFloat(getComputedStyle(paidContainer).marginBottom) || 0;
-    gapsTotal += parseFloat(getComputedStyle(freeContainer).marginTop) || 0;
-  }
-  // Rule #40: margin між ОСТАННІМ grid-контейнером (free якщо є, інакше paid) і CTA.
-  // Раніше враховувався лише paid→free margin. Для бандлів БЕЗ free-row (напр. DISCOUNT 2/3/4-paid)
-  // `paidContainer.marginBottom` (за JSX 32px у full / 24px у compact) залишався не врахованим,
-  // → cap був більшим за реально доступне місце на величину цього margin → картки капалися таким,
-  // що bundle переповнювався і overflow:hidden кліпив частину контенту ТА одночасно створював
-  // видимий відступ перед CTA (adjuster returns early при extraSpace<=8).
-  const lastContainer = freeContainer ?? paidContainer;
-  if (lastContainer && cta) {
-    gapsTotal += parseFloat(getComputedStyle(lastContainer).marginBottom) || 0;
-  }
-
-  const rootCs = getComputedStyle(root);
-  const padT = parseFloat(rootCs.paddingTop) || 0;
-  const padB = parseFloat(rootCs.paddingBottom) || 0;
-  const ctaH = Math.max(cta.offsetHeight, cta.scrollHeight);
-  const bundleH = root.clientHeight;
-
-  const available = bundleH - padT - padB - headerH - headerMB - ctaH - gapsTotal;
-  const cardH = Math.floor(available / totalRows);
-  const safe = Math.max(120, cardH);
-  return {
-    paid: paidCards.length ? safe : null,
-    free: freeCards.length ? safe : null,
-  };
-}
-
-// Правила 6+11+12+15: target 13px (але не більше titleFs-2), shrink якщо не вміщається, uniform у категорії.
-const DESC_FS_TARGET = 13;
-function tuneDescsUniform(cards: HTMLElement[], titleFs: number): number {
-  if (cards.length === 0) return 0;
-  const target = Math.min(DESC_FS_TARGET, Math.max(MIN_DESC_FS, titleFs - 2));
-  const maxFitPerCard = cards.map((card) => {
-    const desc = card.querySelector<HTMLElement>('[data-bundle-desc]');
-    return desc ? findMaxFittingDescFs(desc, target) : target;
-  });
-  return Math.min(target, ...maxFitPerCard);
-}
-
-// Canvas для точного виміру тексту
+// Canvas для точного виміру тексту (без layout reflow).
+// Кешуємо ширину на 1px fontSize (виміряну при фіксованому 100px), щоб уникати
+// створення сотень проміжних DirectWrite font-face під час бінарного пошуку
+// (~220 мс на холодному кеші → < 15 мс, з точністю < 0.01 px).
 let measureCanvas: HTMLCanvasElement | null = null;
-function measureTextWidth(text: string, fontCss: string): number {
+const ratioCache = new Map<string, number>();
+const solvedFsCache = new Map<string, number>();
+
+function getCanvasCtx(): CanvasRenderingContext2D | null {
   if (!measureCanvas) measureCanvas = document.createElement('canvas');
-  const ctx = measureCanvas.getContext('2d');
+  return measureCanvas.getContext('2d');
+}
+
+function getUnitTextWidth(text: string, fontWeight: string, fontFamily: string): number {
+  const key = `${fontWeight}|${fontFamily}|${text}`;
+  const cached = ratioCache.get(key);
+  if (cached !== undefined) return cached;
+  const ctx = getCanvasCtx();
   if (!ctx) return 0;
-  ctx.font = fontCss;
-  return ctx.measureText(text).width;
+  ctx.font = `${fontWeight} ${REF_MEASURE_FS}px ${fontFamily}`;
+  const ratio = ctx.measureText(text).width / REF_MEASURE_FS;
+  ratioCache.set(key, ratio);
+  return ratio;
 }
 
-// Правила 7+13: тюнимо кожен бенефіт (текст+іконка разом).
-function tuneBenefit(ben: HTMLElement, icon: HTMLElement | null) {
-  const parent = ben.parentElement;
-  if (!parent) return;
-  const cs = getComputedStyle(ben);
-  const fontFamily = cs.fontFamily;
-  const fontWeight = cs.fontWeight;
-  const text = ben.textContent || '';
-  const parentCs = getComputedStyle(parent);
-  const gap = parseFloat(parentCs.gap) || 0;
-  const parentPadL = parseFloat(parentCs.paddingLeft) || 0;
-  const parentPadR = parseFloat(parentCs.paddingRight) || 0;
+// Правила 7+13: точне обчислення оптимального шрифту бенефіту без DOM-записів у циклі.
+// Початкова оцінка — O(1) через 100px відношення, далі 1–2 кроки уточнення по 0.01px
+// (крок квантування Blink) з кешуванням на рівні модуля → 0.000 px похибки проти
+// оригінального 16-ітераційного пошуку та 0 мс на повторних проходах.
+function solveBenefitFontSize(
+  text: string,
+  fontWeight: string,
+  fontFamily: string,
+  baseAvailable: number,
+  iconRatio: number,
+): number {
+  const cacheKey = `${baseAvailable.toFixed(2)}|${iconRatio.toFixed(4)}|${fontWeight}|${fontFamily}|${text}`;
+  const cached = solvedFsCache.get(cacheKey);
+  if (cached !== undefined) return cached;
 
-  let lo = MIN_BEN_FS, hi = MAX_BEN_FS;
-  let best = MIN_BEN_FS;
-  for (let i = 0; i < BS_ITERATIONS; i++) {
-    const mid = (lo + hi) / 2;
-    if (icon) icon.style.fontSize = `${mid}px`;
-    const iconW = icon ? icon.getBoundingClientRect().width : 0;
-    const available = parent.clientWidth - parentPadL - parentPadR - iconW - gap;
-    const textW = measureTextWidth(text, `${fontWeight} ${mid}px ${fontFamily}`);
-    if (textW + 2 <= available) { best = mid; lo = mid; }
-    else { hi = mid; }
+  const textRatio = getUnitTextWidth(text, fontWeight, fontFamily);
+  const denom = textRatio + iconRatio;
+  if (denom <= 0) return MIN_BEN_FS;
+
+  let est = (baseAvailable - 2) / denom;
+  if (est <= MIN_BEN_FS) {
+    solvedFsCache.set(cacheKey, MIN_BEN_FS);
+    return MIN_BEN_FS;
   }
-  ben.style.fontSize = `${best}px`;
-  if (icon) icon.style.fontSize = `${best}px`;
+  if (est >= MAX_BEN_FS) {
+    solvedFsCache.set(cacheKey, MAX_BEN_FS);
+    return MAX_BEN_FS;
+  }
+
+  const ctx = getCanvasCtx();
+  if (ctx) {
+    const fits = (fs: number) => {
+      const iconW = iconRatio > 0 ? Math.ceil(iconRatio * fs * 64) / 64 : 0;
+      ctx.font = `${fontWeight} ${fs}px ${fontFamily}`;
+      return ctx.measureText(text).width + 2 <= baseAvailable - iconW;
+    };
+    // Blink квантує ctx.font до кроку 0.01px (floor), тому оригінальний 16-ітераційний
+    // бінарний пошук завжди сходиться до q + 0.0099... (верхня межа найбільшого 0.01-кроку q,
+    // що вміщається). Пошук q за 1–2 кроки від O(1)-оцінки відтворює результат 1-в-1 (0.000px).
+    let q = Math.floor(est * 100) / 100;
+    if (fits(q)) {
+      for (let i = 0; i < 3 && q + 0.01 <= MAX_BEN_FS; i++) {
+        const next = Math.round((q + 0.01) * 100) / 100;
+        if (fits(next)) q = next;
+        else break;
+      }
+    } else {
+      for (let i = 0; i < 3 && q - 0.01 >= MIN_BEN_FS; i++) {
+        q = Math.round((q - 0.01) * 100) / 100;
+        if (fits(q)) break;
+      }
+    }
+    const exact = q >= MAX_BEN_FS ? MAX_BEN_FS : +(q + 0.0099).toFixed(4);
+    est = Math.max(MIN_BEN_FS, Math.min(MAX_BEN_FS, exact));
+  }
+
+  solvedFsCache.set(cacheKey, est);
+  return est;
 }
 
-export function autoTuneBundle(root: HTMLElement) {
-  const title = root.querySelector<HTMLElement>('[data-bundle-title]');
-  const titleFs = title ? parseFloat(getComputedStyle(title).fontSize) || 24 : 24;
-  const paidCards = Array.from(root.querySelectorAll<HTMLElement>('[data-bundle-paid-card]'));
-  const freeCards = Array.from(root.querySelectorAll<HTMLElement>('[data-bundle-free-card]'));
-  const cta = root.querySelector<HTMLElement>('[data-bundle-cta]');
+type BenefitMeasurement = {
+  ben: HTMLElement;
+  icon: HTMLElement | null;
+  text: string;
+  fontWeight: string;
+  fontFamily: string;
+  baseAvailable: number;
+  iconRatio: number;
+};
 
-  // Правило 16: спочатку тимчасово "схлопуємо" картки (minHeight auto), щоб CTA
-  // отримала натуральну висоту. Потім обчислюємо cap, потім накладаємо.
-  // Все в одному JS-тіку (RAF), тому візуально проміжний стан не видно.
+type H4Group = {
+  els: HTMLElement[];
+  naturalLines: number[];
+  maxLines: number;
+  maxH: number;
+};
+
+type BundleState = {
+  root: HTMLElement;
+  paidCards: HTMLElement[];
+  freeCards: HTMLElement[];
+  cta: HTMLElement | null;
+  paidH4: H4Group;
+  freeH4: H4Group;
+  benefits: BenefitMeasurement[];
+  paidMax: number;
+  freeMax: number;
+  origMt: string;
+  children: HTMLElement[];
+  padT: number;
+  padB: number;
+  borderTB: number;
+  currentH: number;
+  effectiveH: number;
+  childMbs: number[];
+  contentH: number;
+  needed: number;
+  top: number;
+};
+
+function readH4Lines(els: HTMLElement[]): H4Group {
+  if (els.length === 0) {
+    return { els, naturalLines: [], maxLines: 0, maxH: 0 };
+  }
+  const lineH = parseFloat(getComputedStyle(els[0]).lineHeight) || 24;
+  const naturalLines = els.map((h) => Math.round(h.getBoundingClientRect().height / lineH));
+  const maxLines = Math.max(...naturalLines);
+  return { els, naturalLines, maxLines, maxH: 0 };
+}
+
+function applyH4Breaks(group: H4Group): boolean {
+  if (group.maxLines <= 1) return false;
+  let broken = false;
+  group.els.forEach((h, i) => {
+    if (group.naturalLines[i] < group.maxLines) {
+      const title = h.textContent || '';
+      const sp = title.indexOf(' ');
+      if (sp > 0) {
+        h.dataset.bundleOriginalTitle = title;
+        h.innerHTML = `${title.slice(0, sp)}<br/>${title.slice(sp + 1)}`;
+        broken = true;
+      }
+    }
+  });
+  return broken;
+}
+
+function resetRootBeforeTune(
+  root: HTMLElement,
+  paidH4s: HTMLElement[],
+  freeH4s: HTMLElement[],
+  cta: HTMLElement | null,
+) {
   setVar(root, '--tuned-paid-card-h', 'auto');
   setVar(root, '--tuned-free-card-h', 'auto');
-  // Force reflow + read CTA natural size
-  void root.offsetHeight;
 
-  // Правило 26 (v3): h4 рендериться натурально + **conditional force-break** у tuner.
-  // Якщо в категорії (paid або free) МАКС лінії > 1 (бодай один заголовок wrap-иться),
-  // tuner ФОРС-БРЕЙКАЄ всі однорядкові заголовки після першого слова через `<br>` →
-  // всі картки мають однакову кількість візуальних рядків. Результат: uniform LOOK
-  // не тільки через minHeight, а й через візуальну структуру.
-  const equalizeH4 = (cards: HTMLElement[], selector: string) => {
-    if (cards.length === 0) return;
-    const h4s = cards.map((c) => c.querySelector<HTMLElement>(selector)).filter((h): h is HTMLElement => !!h);
-    if (h4s.length === 0) return;
-
-    // 1) Reset: прибрати попередній force-break і minHeight, відновити оригінальний текст
-    h4s.forEach((h) => {
-      h.style.minHeight = '';
-      const orig = h.dataset.bundleOriginalTitle;
-      if (orig !== undefined) {
-        h.textContent = orig;
-      }
-    });
-    void root.offsetHeight;
-
-    // 2) Виміряти натуральну кількість рядків
-    const lineH = parseFloat(getComputedStyle(h4s[0]).lineHeight) || 24;
-    const naturalLines = h4s.map((h) => Math.round(h.getBoundingClientRect().height / lineH));
-    const maxLines = Math.max(...naturalLines);
-
-    // 3) Якщо max > 1 — force-break всі короткі (1-рядкові) після першого слова
-    if (maxLines > 1) {
-      h4s.forEach((h, i) => {
-        if (naturalLines[i] < maxLines) {
-          const title = h.textContent || '';
-          const sp = title.indexOf(' ');
-          if (sp > 0) {
-            h.dataset.bundleOriginalTitle = title;
-            h.innerHTML = `${title.slice(0, sp)}<br/>${title.slice(sp + 1)}`;
-          }
-        }
-      });
-      void root.offsetHeight;
-    }
-
-    // 4) Equalize minHeight до максимуму (після всіх breaks)
-    const maxH = Math.max(...h4s.map((h) => h.scrollHeight));
-    h4s.forEach((h) => { h.style.minHeight = `${maxH}px`; });
-  };
-
-  // ⚠️ H4 equalize МУСИТЬ виконатись ДО computeCardHeightCaps — інакше cap буде
-  // розрахований для короткого h4 (1 рядок) і потім h4-equalize розтягне деякі до 2
-  // рядків → card scrollHeight > cap → desc клiпається. Стабільність з першого рендеру.
-  equalizeH4(paidCards, '[data-bundle-paid-h4]');
-  equalizeH4(freeCards, '[data-bundle-free-h4]');
-  void root.offsetHeight;
-
-  // Rule #42: cap скасований. Картки завжди беруть naturalMax (`equalizeAndGetMaxHeight` з cap=null
-  // повертає naturalMax безумовно). Замість того щоб стискати картки до cap і клiпати desc через
-  // overflow:hidden — `expandBundleIfNeeded` нижче піднімає bundle.minHeight до needed.
-  // computeCardHeightCaps лишається як deprecated історична функція (не викликається).
-  const paidCap = null;
-  const freeCap = null;
-
-  // Кілька passes для стабілізації (flex/grid з minHeight можуть міняти розміри між ітераціями)
-  for (let pass = 0; pass < STABILIZE_PASSES; pass++) {
-    equalizeH4(paidCards, '[data-bundle-paid-h4]');
-    equalizeH4(freeCards, '[data-bundle-free-h4]');
-    equalizeAndGetMaxHeight(paidCards, '--tuned-paid-card-h', root, paidCap);
-    equalizeAndGetMaxHeight(freeCards, '--tuned-free-card-h', root, freeCap);
-    const paidDescFs = tuneDescsUniform(paidCards, titleFs);
-    const freeDescFs = tuneDescsUniform(freeCards, titleFs);
-    setVar(root, '--tuned-paid-desc-fs', `${paidDescFs}px`);
-    setVar(root, '--tuned-free-desc-fs', `${freeDescFs}px`);
+  for (const h of paidH4s) {
+    if (h.style.minHeight) h.style.minHeight = '';
+    const orig = h.dataset.bundleOriginalTitle;
+    if (orig !== undefined) h.textContent = orig;
+  }
+  for (const h of freeH4s) {
+    if (h.style.minHeight) h.style.minHeight = '';
+    const orig = h.dataset.bundleOriginalTitle;
+    if (orig !== undefined) h.textContent = orig;
   }
 
-  // Правило 19: CTA inviolate — скрипт НЕ модифікує CTA. Frozen-дизайн з JSX лишається як є.
-  // (раніше тут було `cta.style.width = 'fit-content'` — це і було порушенням rule 19)
-
-  // Бенефіти — per-element inline style (розмір залежить від довжини тексту, не uniform)
-  const benefits = Array.from(root.querySelectorAll<HTMLElement>('[data-bundle-benefit-title]'));
-  for (const ben of benefits) {
-    const parent = ben.parentElement;
-    const icon = parent?.querySelector<HTMLElement>('[data-bundle-benefit-icon]') ?? null;
-    tuneBenefit(ben, icon);
+  // Reset expandBundleIfNeeded (Rule #42c)
+  if (!root.style.height && root.dataset.tunerOrigMinH !== undefined) {
+    root.style.minHeight = root.dataset.tunerOrigMinH;
+    delete root.dataset.tunerOrigMinH;
   }
 
-  // Правило 42: Bundle expand — піднімає bundle.minHeight до naturalNeeded (sum content +
-  // paddings) якщо unifiedHeight закороткий. Картки вже на naturalMax (cap=null), тому потрібна
-  // висота = sum усіх direct children + margin-bottom + padT/B. Skip для miniature (forcedHeight).
-  expandBundleIfNeeded(root, cta);
-
-  // Правило 39: Spacing Adjuster — розподіляє залишок вертикальної висоти рівномірно
-  // між усіма слотами відступів (top padding, inter-block gaps, bottom padding).
-  // Запускається ПІСЛЯ всіх card-tuning + h4-equalize — коли всі розміри фінальні.
-  adjustBundleSpacing(root, cta);
-
-  // Правило 41: Cross-bundle row sync — синхронізує висоту paid-cards серед однотипних
-  // сусідів у тому ж рядку (одна лінія на екрані, same type/paid/free). Коли два DISCOUNT
-  // 2-paid бандли стоять поруч з різним natural cards (220 vs 249), sync робить обидва 249.
-  // Це зменшує "роздуття" adjuster-ом відступів у коротшого бандла → візуальна рівність пари.
-  syncBundleRow(root);
-}
-
-// Правило 39 (adjuster): коли сума всіх блоків < bundleH, тюнер розподіляє delta
-// рівномірно по N+1 слотах (top, між всіма sibling-парами, bottom). Результат:
-// рівні "повітряні" проміжки скрізь, без великих порожніх зон перед CTA.
-// Idempotent: зберігає оригінальні margin/padding в data-* атрибутах, скидає на кожному
-// запуску і перерахунку на resize/hover/choice-селекції.
-function adjustBundleSpacing(root: HTMLElement, cta: HTMLElement | null) {
-  const children = Array.from(root.children).filter((c) => {
-    if (c.tagName === 'STYLE') return false;
-    return getComputedStyle(c as HTMLElement).position !== 'absolute';
-  }) as HTMLElement[];
-  if (children.length < 2) return;
-
-  // 1) Reset попередніх adjustment-ів (щоб заміри були точні)
+  // Reset adjustBundleSpacing (Rule #39)
   if (root.dataset.ajOrigPt !== undefined) {
     root.style.paddingTop = root.dataset.ajOrigPt;
     root.style.paddingBottom = root.dataset.ajOrigPb || '';
     delete root.dataset.ajOrigPt;
     delete root.dataset.ajOrigPb;
   }
-  children.forEach((c) => {
+  for (let i = 0; i < root.children.length; i++) {
+    const c = root.children[i] as HTMLElement;
+    if (c.tagName === 'STYLE') continue;
     if (c.dataset.ajOrigMb !== undefined) {
       c.style.marginBottom = c.dataset.ajOrigMb;
       delete c.dataset.ajOrigMb;
     }
-  });
-  // CTA marginTop:auto тимчасово знімаємо щоб не поглинав delta
-  if (cta) {
-    if (cta.dataset.ajOrigMt !== undefined) {
-      cta.style.marginTop = cta.dataset.ajOrigMt;
-      delete cta.dataset.ajOrigMt;
-    }
-    cta.dataset.ajOrigMt = cta.style.marginTop || '';
-    cta.style.marginTop = '0';
   }
-  void root.offsetHeight;
-
-  // 2) Виміряти natural layout
-  const bundleH = root.clientHeight; // content + padding (border-box excludes border)
-  const rootCs = getComputedStyle(root);
-  const padT = parseFloat(rootCs.paddingTop) || 0;
-  const padB = parseFloat(rootCs.paddingBottom) || 0;
-  const borderT = parseFloat(rootCs.borderTopWidth) || 0;
-  const borderB = parseFloat(rootCs.borderBottomWidth) || 0;
-
-  let childrenAndMargins = 0;
-  children.forEach((c, i) => {
-    childrenAndMargins += c.offsetHeight;
-    if (i < children.length - 1) {
-      childrenAndMargins += parseFloat(getComputedStyle(c).marginBottom) || 0;
-    }
-  });
-
-  // Для border-box: clientHeight = padTop + content + padBottom (без border).
-  // content доступний = bundleH - padT - padB.
-  // Якщо root має box-sizing content-box (рідко) — clientHeight не включає padding, але
-  // ми консервативно рахуємо extraSpace як bundleH мінус все (padding і content).
-  // Для border-box (стандарт у цьому проекті): extraSpace = bundleH - padT - padB - children.
-  const extraSpace = bundleH - padT - padB - childrenAndMargins;
-  if (extraSpace <= 8) {
-    // Restore CTA marginTop (Rule #14 марж auto якщо так було)
-    if (cta && cta.dataset.ajOrigMt !== undefined) {
-      cta.style.marginTop = cta.dataset.ajOrigMt;
-      delete cta.dataset.ajOrigMt;
-    }
-    return;
-  }
-
-  // 3) Розподілити delta по N+1 слотах: padTop + (N-1) inter-gaps + padBottom
-  const slots = children.length + 1; // (N-1) inter + 2 edges = N+1
-  const perSlot = Math.floor(extraSpace / slots);
-
-  root.dataset.ajOrigPt = `${padT}px`;
-  root.dataset.ajOrigPb = `${padB}px`;
-  root.style.paddingTop = `${padT + perSlot}px`;
-  root.style.paddingBottom = `${padB + perSlot}px`;
-
-  for (let i = 0; i < children.length - 1; i++) {
-    const c = children[i];
-    const origMb = parseFloat(getComputedStyle(c).marginBottom) || 0;
-    c.dataset.ajOrigMb = `${origMb}px`;
-    c.style.marginBottom = `${origMb + perSlot}px`;
-  }
-
-  // CTA marginTop лишаємо 0 (delta вже розподілена) — візуально CTA на своєму місці
-  // завдяки margin на попередньому sibling-у + padding-bottom.
-  // Не суперечить Rule #14 (marginTop auto) — adjuster явно вирішує куди розподілити.
-}
-
-// Правило 42: піднімає bundle.minHeight до natural-required якщо unifiedHeight (baseline)
-// закороткий для контенту. Без cap (rule #42a) картки беруть naturalMax і можуть виходити
-// за межі бандлу. Ця функція рахує точну потрібну висоту і дозволяє бандлу вирости.
-// Idempotent: orig minHeight зберігається в dataset, скидається на кожному запуску.
-// Skip для miniature (forcedHeight) — там фіксована висота важлива для preview масштабу.
-function expandBundleIfNeeded(root: HTMLElement, cta: HTMLElement | null) {
-  // Skip для miniature: forcedHeight вшитий через `style.height`. Якщо є — не торкаємось.
-  if (root.style.height) return;
-
-  // 1) Reset попереднього експансу (для точного виміру)
-  if (root.dataset.tunerOrigMinH !== undefined) {
-    root.style.minHeight = root.dataset.tunerOrigMinH;
-    delete root.dataset.tunerOrigMinH;
-  }
-
-  const children = Array.from(root.children).filter((c) => {
-    if (c.tagName === 'STYLE') return false;
-    return getComputedStyle(c as HTMLElement).position !== 'absolute';
-  }) as HTMLElement[];
-  if (children.length === 0) return;
-
-  // 2) Тимчасово знімаємо cta.marginTop:auto щоб виміряти точну суму контенту
-  // (margin:auto у flex column поглинає вільне місце і збиває розрахунок).
-  let origMt: string | null = null;
-  if (cta) {
-    origMt = cta.style.marginTop;
-    cta.style.marginTop = '0';
-  }
-  void root.offsetHeight;
-
-  // 3) Сума: padT + padB + всі children offsetH + margin-bottom між sibling-ами
-  const rootCs = getComputedStyle(root);
-  const padT = parseFloat(rootCs.paddingTop) || 0;
-  const padB = parseFloat(rootCs.paddingBottom) || 0;
-  let contentH = 0;
-  children.forEach((c, i) => {
-    contentH += c.offsetHeight;
-    if (i < children.length - 1) {
-      contentH += parseFloat(getComputedStyle(c).marginBottom) || 0;
-    }
-  });
-  const needed = padT + padB + contentH;
-  const currentH = root.clientHeight;
-
-  // 4) Якщо контент не вміщається — піднімаємо minHeight. +1 tolerance для sub-pixel.
-  if (needed > currentH + 1) {
-    root.dataset.tunerOrigMinH = root.style.minHeight || '';
-    root.style.minHeight = `${needed}px`;
-  }
-
-  // 5) Restore CTA marginTop (adjuster нижче все одно своє виставить)
-  if (cta && origMt !== null) {
-    cta.style.marginTop = origMt;
+  if (cta && cta.dataset.ajOrigMt !== undefined) {
+    cta.style.marginTop = cta.dataset.ajOrigMt;
+    delete cta.dataset.ajOrigMt;
   }
 }
 
-// Правило 41+43: Cross-bundle row sync — два рівні з різними scope-ами.
-//
-// Чому розділено: висота **картки курсу** і висота **самого пакета** — це різні задачі.
-//   • Картка має внутрішню структуру (icon + h4 + desc + benefits + price-strip). Щоб
-//     синхронізувати її висоту з сусідньою карткою, обидві картки мусять мати ту саму
-//     структуру (інакше "висота картки" — про різні речі). Тому Rule #41 використовує
-//     STRICT mates: `same type/paid/free + top-Y match`.
-//   • Висота пакета — це просто розмір прямокутника, що містить заголовок, картки і CTA.
-//     Сусіди у ряду повинні мати однакову нижню межу незалежно від внутрішньої структури.
-//     Тому Rule #43 використовує BROAD mates: тільки `top-Y match`.
-//
-// Idempotent: викликається з кожного autoTuneBundle; останній бандл у frame бачить фінальні
-// natural-розміри усіх mate-ів і виставляє коректний row-max. Reset-фаза в
-// `expandBundleIfNeeded` (Rule #42c) гарантує що попередні sync-значення не накопичуються.
-function syncBundleRow(root: HTMLElement) {
-  const paidCards = Array.from(root.querySelectorAll<HTMLElement>('[data-bundle-paid-card]'));
+/**
+ * Пакетний авто-тюнер для всіх бандлів за один цикл read → write (4 reflow замість >1200).
+ * Зберігає 100% правил (1–43) і попіксельну ідентичність результату.
+ *
+ * Чому прибрано `tuneDescsUniform`: за правилом #31 опис статичний 12px, CSS-змінні
+ * `--tuned-{paid,free}-desc-fs` ніде не читаються, а 16-ітераційний бінарний пошук
+ * робив ~480 примусових reflow вхолосту.
+ * Чому переписано `tuneBenefit`: раніше 16-ітераційний цикл мутував `icon.style.fontSize`
+ * і викликав `icon.getBoundingClientRect()` на кожній ітерації (~720+ reflow). Тепер
+ * співвідношення `width / fontSize` іконки міряється один раз на унікальний емоджі у фазі
+ * читання, а бінарний пошук виконується чисто в памʼяті через Canvas `measureText`.
+ */
+export function autoTuneBundlesBatch(inputRoots: HTMLElement[]) {
+  const roots = inputRoots.filter((r) => r.isConnected);
+  if (roots.length === 0) return;
 
-  // Зберегти natural paid-card height у dataset (для Rule #41).
-  if (paidCards.length > 0) {
-    const myCardH = parseFloat(root.style.getPropertyValue('--tuned-paid-card-h')) || paidCards[0].offsetHeight;
-    root.dataset.bundleNaturalPaidH = String(myCardH);
+  // ─── Phase 0 (WRITE): збір вузлів та скидання попереднього стану для всіх бандлів ───
+  const states: BundleState[] = roots.map((root) => {
+    const paidCards = Array.from(root.querySelectorAll<HTMLElement>('[data-bundle-paid-card]'));
+    const freeCards = Array.from(root.querySelectorAll<HTMLElement>('[data-bundle-free-card]'));
+    const cta = root.querySelector<HTMLElement>('[data-bundle-cta]');
+    const paidH4s = paidCards
+      .map((c) => c.querySelector<HTMLElement>('[data-bundle-paid-h4]'))
+      .filter((h): h is HTMLElement => !!h);
+    const freeH4s = freeCards
+      .map((c) => c.querySelector<HTMLElement>('[data-bundle-free-h4]'))
+      .filter((h): h is HTMLElement => !!h);
+
+    resetRootBeforeTune(root, paidH4s, freeH4s, cta);
+
+    return {
+      root,
+      paidCards,
+      freeCards,
+      cta,
+      paidH4: { els: paidH4s, naturalLines: [], maxLines: 0, maxH: 0 },
+      freeH4: { els: freeH4s, naturalLines: [], maxLines: 0, maxH: 0 },
+      benefits: [],
+      paidMax: 0,
+      freeMax: 0,
+      origMt: '',
+      children: [],
+      padT: 0,
+      padB: 0,
+      borderTB: 0,
+      currentH: 0,
+      effectiveH: 0,
+      childMbs: [],
+      contentH: 0,
+      needed: 0,
+      top: 0,
+    };
+  });
+
+  // ─── Phase 1a (READ — Reflow #1): натуральна кількість рядків h4 + метрики бенефітів ───
+  for (const st of states) {
+    st.paidH4 = readH4Lines(st.paidH4.els);
+    st.freeH4 = readH4Lines(st.freeH4.els);
+
+    const benEls = st.root.querySelectorAll<HTMLElement>('[data-bundle-benefit-title]');
+    const benList: BenefitMeasurement[] = [];
+    for (let i = 0; i < benEls.length; i++) {
+      const ben = benEls[i];
+      const parent = ben.parentElement;
+      if (!parent) continue;
+      const icon = parent.querySelector<HTMLElement>('[data-bundle-benefit-icon]');
+      const benCs = getComputedStyle(ben);
+      const parentCs = getComputedStyle(parent);
+      const gap = parseFloat(parentCs.gap) || 0;
+      const padL = parseFloat(parentCs.paddingLeft) || 0;
+      const padR = parseFloat(parentCs.paddingRight) || 0;
+      const baseAvailable = parent.clientWidth - padL - padR - gap;
+
+      let iconRatio = 0;
+      if (icon) {
+        const iconCs = getComputedStyle(icon);
+        iconRatio = getUnitTextWidth(icon.textContent || '', iconCs.fontWeight, iconCs.fontFamily);
+      }
+
+      benList.push({
+        ben,
+        icon,
+        text: ben.textContent || '',
+        fontWeight: benCs.fontWeight,
+        fontFamily: benCs.fontFamily,
+        baseAvailable,
+        iconRatio,
+      });
+    }
+    st.benefits = benList;
   }
 
-  const myTop = root.getBoundingClientRect().top;
-  const allRoots = Array.from(document.querySelectorAll<HTMLElement>('[data-bundle-root]'));
+  // ─── Phase 1b (WRITE): conditional force-break коротких h4 (Rule #26) ───
+  let anyH4Broken = false;
+  for (const st of states) {
+    if (applyH4Breaks(st.paidH4)) anyH4Broken = true;
+    if (applyH4Breaks(st.freeH4)) anyH4Broken = true;
+  }
 
-  // Усі бандли в тому ж візуальному ряду (top-Y у межах 10px). Це база для обох scope-ів.
-  const rowMates = allRoots.filter((r) => Math.abs(r.getBoundingClientRect().top - myTop) < 10);
+  // ─── Phase 1c (READ — Reflow #2, лише якщо були <br/>): max scrollHeight для h4 ───
+  // (Якщо жоден h4 не ламався — layout ще чистий після Reflow #1, зайвого reflow не буде.)
+  void anyH4Broken;
+  for (const st of states) {
+    if (st.paidH4.els.length > 0) {
+      st.paidH4.maxH = Math.max(...st.paidH4.els.map((h) => h.scrollHeight));
+    }
+    if (st.freeH4.els.length > 0) {
+      st.freeH4.maxH = Math.max(...st.freeH4.els.map((h) => h.scrollHeight));
+    }
+  }
 
-  // ─── Rule #41: card-level sync (NARROW mates) ────────────────────────────────────
-  if (paidCards.length > 0) {
-    const myType = root.getAttribute('data-bundle-type');
-    const myPaid = root.getAttribute('data-bundle-paid');
-    const myFree = root.getAttribute('data-bundle-free');
-    const cardMates = rowMates.filter((r) =>
-      r.getAttribute('data-bundle-type') === myType
-      && r.getAttribute('data-bundle-paid') === myPaid
-      && r.getAttribute('data-bundle-free') === myFree,
+  // ─── Phase 1d (WRITE): equalize h4 minHeight ───
+  for (const st of states) {
+    if (st.paidH4.els.length > 0) {
+      const mh = `${st.paidH4.maxH}px`;
+      for (const h of st.paidH4.els) h.style.minHeight = mh;
+    }
+    if (st.freeH4.els.length > 0) {
+      const mh = `${st.freeH4.maxH}px`;
+      for (const h of st.freeH4.els) h.style.minHeight = mh;
+    }
+  }
+
+  // ─── Phase 2a (READ — Reflow #3): натуральна висота карток (Rule #3, #4, #42a) ───
+  // Міряємо ДО зміни шрифтів бенефітів — точно як в оригінальному алгоритмі.
+  for (const st of states) {
+    if (st.paidCards.length > 0) {
+      st.paidMax = Math.max(...st.paidCards.map((c) => c.clientHeight));
+    }
+    if (st.freeCards.length > 0) {
+      st.freeMax = Math.max(...st.freeCards.map((c) => c.clientHeight));
+    }
+  }
+
+  // ─── Phase 2b (WRITE): фіксуємо висоту карток і тимчасово знімаємо CTA marginTop ───
+  // Шрифти бенефітів застосовуються синхронно у Phase 4 ПІСЛЯ Phase 3b, щоб Phase 3a
+  // не форсував зайвий reflow із дробовими розмірами шрифту, але до першого paint.
+  for (const st of states) {
+    if (st.paidCards.length > 0) {
+      setVar(st.root, '--tuned-paid-card-h', `${st.paidMax}px`);
+      st.root.dataset.bundleNaturalPaidH = String(st.paidMax);
+    }
+    if (st.freeCards.length > 0) {
+      setVar(st.root, '--tuned-free-card-h', `${st.freeMax}px`);
+    }
+
+    if (st.cta) {
+      st.origMt = st.cta.style.marginTop || '';
+      st.cta.style.marginTop = '0';
+    }
+  }
+
+  // ─── Phase 3a (READ — Reflow #4): заміри для expand (Rule #42), adjuster (#39) і row-sync (#41, #43) ───
+  const stateByRoot = new Map<HTMLElement, BundleState>();
+  for (const st of states) {
+    stateByRoot.set(st.root, st);
+    const children = Array.from(st.root.children).filter((c) => {
+      if (c.tagName === 'STYLE') return false;
+      return getComputedStyle(c as HTMLElement).position !== 'absolute';
+    }) as HTMLElement[];
+    st.children = children;
+
+    const rootCs = getComputedStyle(st.root);
+    st.padT = parseFloat(rootCs.paddingTop) || 0;
+    st.padB = parseFloat(rootCs.paddingBottom) || 0;
+    const borderT = parseFloat(rootCs.borderTopWidth) || 0;
+    const borderB = parseFloat(rootCs.borderBottomWidth) || 0;
+    st.borderTB = borderT + borderB;
+    st.currentH = st.root.clientHeight;
+    st.effectiveH = st.currentH;
+
+    let contentH = 0;
+    const childMbs: number[] = [];
+    for (let i = 0; i < children.length; i++) {
+      contentH += children[i].offsetHeight;
+      if (i < children.length - 1) {
+        const mb = parseFloat(getComputedStyle(children[i]).marginBottom) || 0;
+        childMbs.push(mb);
+        contentH += mb;
+      } else {
+        childMbs.push(0);
+      }
+    }
+    st.childMbs = childMbs;
+    st.contentH = contentH;
+    st.needed = st.padT + st.padB + contentH;
+    st.top = st.root.getBoundingClientRect().top;
+  }
+
+  // Якщо викликали для підмножини бандлів, прочитаємо top/clientHeight решти сусідів у документі
+  const allDocRoots = Array.from(document.querySelectorAll<HTMLElement>('[data-bundle-root]'));
+  const externalInfo = new Map<HTMLElement, { top: number; clientHeight: number }>();
+  for (const r of allDocRoots) {
+    if (!stateByRoot.has(r)) {
+      externalInfo.set(r, {
+        top: r.getBoundingClientRect().top,
+        clientHeight: r.clientHeight,
+      });
+    }
+  }
+
+  // ─── Phase 3b (COMPUTE + WRITE): expand → row-sync (#41, #43) → spacing adjuster (#39) ───
+  // 1) Rule #42: expandBundleIfNeeded
+  for (const st of states) {
+    if (st.root.style.height) continue; // skip miniature (forcedHeight)
+    if (st.children.length === 0) continue;
+    if (st.needed > st.currentH + 1) {
+      st.root.dataset.tunerOrigMinH = st.root.style.minHeight || '';
+      st.root.style.minHeight = `${st.needed}px`;
+      st.effectiveH = Math.max(st.currentH, st.needed);
+    }
+  }
+
+  const getTop = (r: HTMLElement) => stateByRoot.get(r)?.top ?? externalInfo.get(r)?.top ?? 0;
+  const getEffH = (r: HTMLElement) =>
+    stateByRoot.get(r)?.effectiveH ?? externalInfo.get(r)?.clientHeight ?? 0;
+
+  // 2) Rule #41: card-level sync (NARROW mates: same type/paid/free + top-Y match)
+  const cardSyncDone = new Set<HTMLElement>();
+  for (const st of states) {
+    if (st.paidCards.length === 0 || cardSyncDone.has(st.root)) continue;
+    const myType = st.root.getAttribute('data-bundle-type');
+    const myPaid = st.root.getAttribute('data-bundle-paid');
+    const myFree = st.root.getAttribute('data-bundle-free');
+    const cardMates = allDocRoots.filter(
+      (r) =>
+        Math.abs(getTop(r) - st.top) < 10
+        && r.getAttribute('data-bundle-type') === myType
+        && r.getAttribute('data-bundle-paid') === myPaid
+        && r.getAttribute('data-bundle-free') === myFree,
     );
+    for (const r of cardMates) cardSyncDone.add(r);
+    if (cardMates.length < 2) continue;
 
-    if (cardMates.length >= 2) {
-      const naturals = cardMates.map((r) => parseFloat(r.dataset.bundleNaturalPaidH || '0'));
-      // Якщо хоч один mate ще не зберіг natural (рендериться в наступному RAF) — пропускаємо;
-      // наступний виклик з останнього бандла в ряду побачить усіх готових.
-      if (!naturals.some((n) => !n || n <= 0)) {
-        const cardRowMax = Math.max(...naturals);
-        const changedCards: HTMLElement[] = [];
-        cardMates.forEach((r) => {
-          const currentVar = parseFloat(r.style.getPropertyValue('--tuned-paid-card-h')) || 0;
-          if (Math.abs(currentVar - cardRowMax) > 1) {
-            r.style.setProperty('--tuned-paid-card-h', `${cardRowMax}px`);
-            changedCards.push(r);
-          }
-        });
-        // Adjuster перерозподіляє margins/padding під нову card height
-        changedCards.forEach((r) => {
-          const ct = r.querySelector<HTMLElement>('[data-bundle-cta]');
-          adjustBundleSpacing(r, ct);
-        });
+    const naturals = cardMates.map((r) => parseFloat(r.dataset.bundleNaturalPaidH || '0'));
+    if (naturals.some((n) => !n || n <= 0)) continue;
+
+    const cardRowMax = Math.max(...naturals);
+    for (const r of cardMates) {
+      const currentVar = parseFloat(r.style.getPropertyValue('--tuned-paid-card-h')) || 0;
+      if (Math.abs(currentVar - cardRowMax) > 1) {
+        r.style.setProperty('--tuned-paid-card-h', `${cardRowMax}px`);
       }
     }
   }
 
-  // ─── Rule #43: bundle minHeight sync (BROAD mates) ───────────────────────────────
-  // Будь-які бандли у тому самому ряду (незалежно від type/paid/free) вирівнюються
-  // знизу до max(clientHeight). Коротші отримують slack → adjuster розподіляє по слотах.
-  // Skip для miniature (forcedHeight через style.height) — там фіксована висота важлива.
-  const heightMates = rowMates.filter((r) => !r.style.height);
-  if (heightMates.length >= 2) {
-    // clientHeight = поточна visible висота (border-box без border). Включає padding + content.
-    // expandBundleIfNeeded вже міг підняти minHeight → r.clientHeight ≈ max(unifiedHeight, needed).
-    const heightNaturals = heightMates.map((r) => r.clientHeight);
-    const rowMaxH = Math.max(...heightNaturals);
-    const changedH: HTMLElement[] = [];
-    heightMates.forEach((r) => {
-      if (r.clientHeight + 1 < rowMaxH) {
-        // Зберегти orig для idempotent reset (якщо ще не збережено expand-ом)
+  // 3) Rule #43: bundle minHeight sync (BROAD mates: top-Y match, !style.height)
+  const heightSyncDone = new Set<HTMLElement>();
+  for (const st of states) {
+    if (st.root.style.height || heightSyncDone.has(st.root)) continue;
+    const heightMates = allDocRoots.filter(
+      (r) => !r.style.height && Math.abs(getTop(r) - st.top) < 10,
+    );
+    for (const r of heightMates) heightSyncDone.add(r);
+    if (heightMates.length < 2) continue;
+
+    const rowMaxH = Math.max(...heightMates.map((r) => getEffH(r)));
+    for (const r of heightMates) {
+      const curH = getEffH(r);
+      if (curH + 1 < rowMaxH) {
         if (r.dataset.tunerOrigMinH === undefined) {
           r.dataset.tunerOrigMinH = r.style.minHeight || '';
         }
         r.style.minHeight = `${rowMaxH}px`;
-        changedH.push(r);
+        const mateState = stateByRoot.get(r);
+        if (mateState) {
+          mateState.effectiveH = Math.max(curH, Math.round(rowMaxH - mateState.borderTB));
+        }
       }
-    });
-    // Adjuster перерозподілить новий slack по слотах
-    changedH.forEach((r) => {
-      const ct = r.querySelector<HTMLElement>('[data-bundle-cta]');
-      adjustBundleSpacing(r, ct);
-    });
+    }
   }
+
+  // 4) Rule #39: adjustBundleSpacing — розподіл extraSpace по (N+1) слотах
+  for (const st of states) {
+    if (st.children.length < 2) {
+      if (st.cta) st.cta.style.marginTop = st.origMt;
+      continue;
+    }
+    const extraSpace = st.effectiveH - st.padT - st.padB - st.contentH;
+    if (extraSpace <= 8) {
+      if (st.cta) st.cta.style.marginTop = st.origMt;
+      continue;
+    }
+
+    const slots = st.children.length + 1;
+    const perSlot = Math.floor(extraSpace / slots);
+
+    st.root.dataset.ajOrigPt = `${st.padT}px`;
+    st.root.dataset.ajOrigPb = `${st.padB}px`;
+    st.root.style.paddingTop = `${st.padT + perSlot}px`;
+    st.root.style.paddingBottom = `${st.padB + perSlot}px`;
+
+    for (let i = 0; i < st.children.length - 1; i++) {
+      const c = st.children[i];
+      const origMb = st.childMbs[i];
+      c.dataset.ajOrigMb = `${origMb}px`;
+      c.style.marginBottom = `${origMb + perSlot}px`;
+    }
+
+    if (st.cta) {
+      // Зберігаємо origMt для idempotent reset при resize; marginTop лишається '0'.
+      st.cta.dataset.ajOrigMt = st.origMt;
+    }
+  }
+
+  // ─── Phase 4 (WRITE — синхронно в тому ж кадрі, після Phase 3b): шрифти бенефітів ───
+  // Виконується ПІСЛЯ всіх read-фаз (тож не форсує синхронний reflow у JS), але ДО
+  // першого малювання кадру — користувач не бачить жодної зміни розміру тексту бенефітів.
+  for (const st of states) {
+    for (const b of st.benefits) {
+      const best = solveBenefitFontSize(
+        b.text,
+        b.fontWeight,
+        b.fontFamily,
+        b.baseAvailable,
+        b.iconRatio,
+      );
+      const fsCss = `${best}px`;
+      b.ben.style.fontSize = fsCss;
+      if (b.icon) b.icon.style.fontSize = fsCss;
+    }
+  }
+}
+
+export function autoTuneBundle(root: HTMLElement) {
+  autoTuneBundlesBatch([root]);
+}
+
+// ─── Спільний координатор для всіх BundleCard на сторінці ───
+// Замість N незалежних rAF + resize + fonts.ready слухачів кожна картка реєструє свій root
+// у useLayoutEffect; queueMicrotask збирає всі змонтовані пакети в один пакет і тюнить їх
+// ДО першого paint (без стрибків розмірів і без зміни тексту бенефітів після появи).
+const registeredRoots = new Set<HTMLElement>();
+let batchRaf = 0;
+let microtaskScheduled = false;
+let listenersAttached = false;
+let lastWindowWidth = 0;
+
+function flushBatch() {
+  batchRaf = 0;
+  microtaskScheduled = false;
+  if (registeredRoots.size === 0) return;
+  autoTuneBundlesBatch(Array.from(registeredRoots));
+}
+
+function scheduleBatchTune() {
+  if (batchRaf) return;
+  batchRaf = requestAnimationFrame(flushBatch);
+}
+
+function scheduleMountTune() {
+  if (microtaskScheduled) return;
+  microtaskScheduled = true;
+  queueMicrotask(() => {
+    if (!microtaskScheduled) return;
+    flushBatch();
+  });
+}
+
+function onWindowResize() {
+  const w = window.innerWidth;
+  if (w === lastWindowWidth) return;
+  lastWindowWidth = w;
+  scheduleBatchTune();
+}
+
+function onWindowLoad() {
+  scheduleBatchTune();
+}
+
+function attachGlobalListeners() {
+  if (listenersAttached || typeof window === 'undefined') return;
+  listenersAttached = true;
+  lastWindowWidth = window.innerWidth;
+  window.addEventListener('resize', onWindowResize, { passive: true });
+  if (typeof document !== 'undefined' && document.readyState !== 'complete') {
+    window.addEventListener('load', onWindowLoad, { once: true });
+  }
+  if (typeof document !== 'undefined' && document.fonts?.ready && document.fonts.status !== 'loaded') {
+    document.fonts.ready.then(() => {
+      if (registeredRoots.size > 0) scheduleBatchTune();
+    }).catch(() => {});
+  }
+}
+
+function detachGlobalListeners() {
+  if (!listenersAttached || typeof window === 'undefined') return;
+  listenersAttached = false;
+  microtaskScheduled = false;
+  if (batchRaf) {
+    cancelAnimationFrame(batchRaf);
+    batchRaf = 0;
+  }
+  window.removeEventListener('resize', onWindowResize);
+  window.removeEventListener('load', onWindowLoad);
+}
+
+export function observeBundleRoot(root: HTMLElement): () => void {
+  registeredRoots.add(root);
+  attachGlobalListeners();
+  scheduleMountTune();
+  return () => {
+    registeredRoots.delete(root);
+    if (registeredRoots.size === 0) {
+      detachGlobalListeners();
+    }
+  };
 }

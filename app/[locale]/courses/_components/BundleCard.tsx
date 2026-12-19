@@ -1,9 +1,12 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { Link } from '@/i18n/navigation';
 import CoursePurchaseModal from '@/components/CoursePurchaseModal';
-import { autoTuneBundle } from './bundleAutoTuner';
+import { observeBundleRoot } from './bundleAutoTuner';
+import { formatPrice } from '@/lib/currency';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const sysFont = '-apple-system, BlinkMacSystemFont, sans-serif';
 const CARD_BG = '#1e3d2e';
@@ -251,7 +254,7 @@ export default function BundleCard({
             lineHeight: 1,
             letterSpacing: '-0.03em',
           }}>
-            {price.toLocaleString()}
+            {formatPrice(price)}
           </span>
           <span style={{ fontSize: 14, color: 'rgba(212,168,67,0.6)', fontFamily: sysFont, fontWeight: 500 }}>
             {currency}
@@ -273,8 +276,8 @@ export default function BundleCard({
               whiteSpace: 'nowrap' as const,
             }}>
               {saveLabel}: {savingsRange
-                ? `${choiceMin.toLocaleString()} – ${choiceMax.toLocaleString()}`
-                : displayedSavings.toLocaleString()} {currency}
+                ? `${formatPrice(choiceMin)} – ${formatPrice(choiceMax)}`
+                : formatPrice(displayedSavings)} {currency}
             </span>
           </div>
         )}
@@ -297,30 +300,10 @@ export default function BundleCard({
     </div>
   );
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    let raf = 0;
-    const tune = () => {
-      if (raf) cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => autoTuneBundle(root));
-    };
-    tune();
-    // Re-tune після стабілізації layout (шрифти/картинки), щоб row-sync (Rule #43)
-    // отримав фінальні висоти. RO на root НЕ використовуємо — adjustBundleSpacing
-    // робить sub-pixel зміни в children → RO fire → loop ("пружина" на сайті).
-    if (typeof document !== 'undefined' && document.fonts?.ready) {
-      document.fonts.ready.then(tune).catch(() => {});
-    }
-    if (typeof document !== 'undefined' && document.readyState !== 'complete') {
-      window.addEventListener('load', tune, { once: true });
-    }
-    window.addEventListener('resize', tune);
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-      window.removeEventListener('resize', tune);
-      window.removeEventListener('load', tune);
-    };
+    return observeBundleRoot(root);
   }, [miniature]);
 
   // SSR-defaults для --tuned-paid-card-h (CSS var що autoTuner перераховує).
@@ -570,10 +553,10 @@ export default function BundleCard({
                         {priceLabel}
                       </span>
                       <span style={{ fontSize: 11, color: 'rgba(28,58,46,0.35)', fontFamily: sysFont, fontWeight: 500, textDecoration: 'line-through' }}>
-                        {course.price.toLocaleString()}
+                        {formatPrice(course.price)}
                       </span>
                       <span style={{ fontFamily: sysFont, fontSize: 18, fontWeight: 700, color: '#1C3A2E', lineHeight: 1 }}>
-                        {newPrice.toLocaleString()}
+                        {formatPrice(newPrice)}
                       </span>
                       <span style={{ fontSize: 10, color: 'rgba(28,58,46,0.45)', fontFamily: sysFont }}>
                         {currency}
@@ -601,7 +584,7 @@ export default function BundleCard({
                       fontSize: isLargePaid ? 21 : 18,
                       fontWeight: 700, color: '#1C3A2E', lineHeight: 1,
                     }}>
-                      {course.price.toLocaleString()}
+                      {formatPrice(course.price)}
                     </span>
                     <span style={{
                       fontSize: isLargePaid ? 12 : 10,
@@ -875,7 +858,7 @@ export default function BundleCard({
               lineHeight: 1,
               letterSpacing: '-0.03em',
             }}>
-              {price.toLocaleString()}
+              {formatPrice(price)}
             </span>
             <span style={{
               fontSize: layout === 'compact' ? 13 : 16,
@@ -900,8 +883,8 @@ export default function BundleCard({
                 whiteSpace: 'nowrap' as const,
               }}>
                 {saveLabel}: {savingsRange
-                  ? `${choiceMin.toLocaleString()} – ${choiceMax.toLocaleString()}`
-                  : displayedSavings.toLocaleString()} {currency}
+                  ? `${formatPrice(choiceMin)} – ${formatPrice(choiceMax)}`
+                  : formatPrice(displayedSavings)} {currency}
               </span>
             </div>
           )}
@@ -1068,7 +1051,7 @@ function FreeCourseMini({
           fontVariantNumeric: 'tabular-nums',
           letterSpacing: '0.01em',
         }}>
-          {course.price.toLocaleString()} {currency}
+          {formatPrice(course.price)} {currency}
         </span>
       </div>
     </div>
